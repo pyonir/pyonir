@@ -3,8 +3,6 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Optional, Tuple, Union, Dict, List, Any
 
-from starlette_wtf import csrf_token
-
 from pyonir.core.server import RouteConfig
 from pyonir import PyonirRequest, BaseApp
 from pyonir.core.schemas import BaseSchema
@@ -525,29 +523,25 @@ def check_pass(protected_hash: str, password_str: str) -> bool:
     try:
         return ph.verify(hash=protected_hash, password=password_str)
     except (InvalidHashError, VerifyMismatchError) as e:
-        print(f"Password verification failed: {e}")
         return False
 
-def decode_jwt(jwt_token: str, salt: str)-> Optional[dict]:
-    """Returns decoded jwt object"""
+def decode_jwt(jwt_token: str, salt: str) -> Optional[dict]:
+    """Return the decoded JWT payload, or None if the token is invalid."""
     import jwt
-    from jwt import ExpiredSignatureError, DecodeError
     try:
-        return jwt.decode(jwt_token, salt, algorithms=['HS256'])
-    except (ExpiredSignatureError, DecodeError) as ee:
-        print(f"JWT token expired or invalid: {jwt_token}: {ee}")
-    except Exception as e:
-        print(f"{__name__} method - {str(e)}: {type(e).__name__}")
+        return jwt.decode(
+            jwt_token,
+            salt,
+            algorithms=["HS256"],
+        )
+    except jwt.InvalidTokenError:
+        return None
 
 def _encode_jwt(jwt_data: dict, secret: str):
-    """Returns base64 encoded jwt token encoded with pyonir app secret"""
+    """Encode a JWT using the application's signing secret."""
     import jwt
-    try:
-        enc_jwt = jwt.encode(jwt_data, secret, algorithm='HS256')
-        return enc_jwt
-    except Exception as e:
-        print(f"Something went wrong refreshing jwt token. {e}")
-        raise
+    enc_jwt = jwt.encode(jwt_data, secret, algorithm='HS256')
+    return enc_jwt
 
 def hash_password(password_str: str) -> str:
     """Hashes a password string using Argon2."""

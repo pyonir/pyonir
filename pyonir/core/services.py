@@ -145,8 +145,7 @@ class PyonirAuthService:
         if security.creds.is_valid():
             existing_user = security.get_user_profile()
             if existing_user:
-                response = security.responses.ACCOUNT_EXISTS
-                response.status_code = 409
+                response = security.responses.ACCOUNT_EXISTS.response(status_code=409)
             else:
                 response = security.responses.SERVER_OK
         else:

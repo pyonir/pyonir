@@ -326,7 +326,7 @@ class Base:
             call_path_fn = lambda meth_name: f"{namespace}.{meth_name}"
             endpoint_meths = [
                 m for m in dir(cls)
-                if not m.startswith('_') and callable(getattr(cls, m))
+                if not m.startswith('_') and callable(inspect.getattr_static(cls, m))
             ]
         default_output_path = os.path.join(self.contents_dirpath, self.API_DIRNAME)
         output_dirpath = output_dirpath or default_output_path

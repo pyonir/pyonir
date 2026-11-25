@@ -23,7 +23,7 @@ class BasePagination:
         return iter(self.items)
 
     def to_dict(self, **kwargs) -> dict:
-        from pyonir.core.utils import json_serial
+        from pyonir.utils import json_serial
         return {
             "limit": self.limit,
             "max_count": self.max_count,
@@ -65,11 +65,11 @@ class Graphiti:
         for alias_key, src_key, rt_ref_key, nested in self.__query__:
             v = get_attr(data, rt_ref_key or src_key)
             if nested:
-                v = lookup_fk(v) if data_dir else v
+                v = lookup_fk(v, self.__app_ctx__) if data_dir else v
                 outer_value = nested.create(v)
                 self._add(alias_key, outer_value)
             else:
-                lv = lookup_fk(v) if data_dir else v
+                lv = lookup_fk(v, self.__app_ctx__) if data_dir else v
                 outer_value = get_attr(lv, src_key) if v != lv else v
                 self._add(alias_key, outer_value)
 
@@ -379,7 +379,7 @@ def query_fs(
         if model == PyonirMedia:
             return PyonirMedia(path)
 
-        pf = PyonirFile.from_cache(str(path), app_ctx=app_ctx)
+        pf = PyonirFile(str(path), app_ctx=app_ctx)
 
         if model == "file":
             return pf

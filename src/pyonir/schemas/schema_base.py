@@ -3,13 +3,14 @@ import os
 from pathlib import Path
 from typing import ClassVar
 
-from pyonir import Pyonir
+# from pyonir import Pyonir
 from ..core.context import get_current_app
+from ..types import PyonirProtocol
 
 PK_ATTR: str = "__pk__"
 
 class PyonirDTO:
-    _pyonir_app: Pyonir | None = None
+    _pyonir_app: PyonirProtocol | None = None
     """pyonir application"""
     _file_directory: ClassVar[tuple[str, ...]] = ()
     _file_name: str | None = None
@@ -26,6 +27,15 @@ class PyonirDTO:
         from ..core.parser import PyonirFile
         dsr_file = PyonirFile(file_path, app_ctx=app_ctx)
         return dsr_file.to_schema(cls)
+
+    @staticmethod
+    def generate_uuid(from_string: str = None) -> str:
+        import uuid, base64, hashlib
+        if from_string:
+            keys = from_string.encode("utf-8")
+            hkeys = hashlib.sha256(keys).hexdigest().encode()
+            return base64.urlsafe_b64encode(hkeys).decode()[:9]
+        return uuid.uuid4().hex
 
 class PyonirSchema(PyonirDTO):
 
@@ -96,7 +106,7 @@ class PyonirSchema(PyonirDTO):
     def file_path(self): return self._file_path
 
     @property
-    def pyonir_app(self) -> Pyonir:
+    def pyonir_app(self) -> PyonirProtocol:
         if self._pyonir_app is not None:
             return self._pyonir_app
 
@@ -218,6 +228,7 @@ class PyonirSchema(PyonirDTO):
 
         return LookupFileReference(
             value='',
+            app_ctx=self.pyonir_app.app_ctx,
             table=self._table_name,
             filename=Path(path).name,
             lookup_field=lookup_key,

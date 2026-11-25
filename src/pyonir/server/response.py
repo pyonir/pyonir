@@ -78,15 +78,11 @@ class PyonirASGIResponse:
     headers: dict = field(default_factory=dict)
     stream: AsyncGenerator | None = None
 
-    @property
-    def has_redirect(self) -> bool:
-        return self.headers.get('location') is not None
-
     def __post_init__(self):
         from ..utils import to_json
         from ..core.query import Graphiti
 
-        if self.has_redirect: return
+        if self.request.has_redirect: return
         use_graphiti_model = self.request.query_params.get(Graphiti.QUERY_KEY, "")
         route_file = self.request.file_route # file-base route
         is_router = self.request.use_handler #bool(self.request.route_handler)
@@ -114,7 +110,7 @@ class PyonirASGIResponse:
                 is_valid = any(route_file.data.get(k) for k in self.request.file_route_requires)
                 if not is_valid:
                     self.status = ResponseStatus.NOT_FOUND
-                    self.request.ctx_app.apply_globals({"status": self.status})
+            self.request.ctx_app.apply_globals({"status": self.status})
 
         if self.content_type == ResponseContentType.SSE:
             from starlette.responses import StreamingResponse
@@ -125,7 +121,7 @@ class PyonirASGIResponse:
             return
 
         if self.content_type == ResponseContentType.HTML:
-            if is_404:
+            if self.status == ResponseStatus.NOT_FOUND:
                 route_file.data = {
                     "content": f"<h1>Oops. {self.request.slug} not found.</h1><a href='/'>Return home</a>"
                 }

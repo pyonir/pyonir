@@ -4,6 +4,8 @@ from typing import Tuple, Dict, List, Any
 from urllib.parse import urlsplit, urlencode, parse_qsl
 from pathlib import Path
 
+from ..types import PyonirProtocol
+from ..types.common import AppCtx
 from ..utils import get_file_created, open_file, get_attr, extract_parameters
 
 # Pre-compile regular expressions for better performance
@@ -53,12 +55,16 @@ class LookupFileReference:
     table: str
     filename: str
     value: str
-
+    app_ctx: AppCtx | None = None
     lookup_field: str | None = None
     _prefix: str = LOOKUP_DATA_PREFIX
     _query_params: dict = field(default_factory=dict)
     _hash_params: str | None = None
     _path: Path | None = None
+
+    def __post_init__(self):
+        if self.app_ctx is None:
+            self.app_ctx = self.pyonir_app.app_ctx
 
     def __str__(self) -> str:
         return self.url
@@ -92,18 +98,17 @@ class LookupFileReference:
 
         return path
 
-    def resolve(self, app: 'Pyonir | None' = None):
+    def resolve(self, app_ctx: AppCtx | None = None):
         from ..utils import get_attr, import_module
         from ..core.query import CollectionQuery, Graphiti, QueryOptions
         from ..services.media_repository import PyonirMedia
         # Ref parameters with model will return a generic model to represent the data value
-        app = app or self.pyonir_app
         filepath = self.path
         if filepath is None:
             return
 
         model = None
-        app_ctx = app.app_ctx
+        app_ctx = app_ctx or self.app_ctx or self.pyonir_app.app_ctx
         query_params = self._query_params
         generic_model_properties = query_params.get('model')
         graphiti_model_properties = query_params.get(Graphiti.QUERY_KEY)
@@ -142,12 +147,11 @@ class LookupFileReference:
         res = get_attr(_data, self._hash_params) or _data
         return res
 
-    def _resolve_path(self, app=None) -> Path | None:
-        app = app or self.pyonir_app
+    def _resolve_path(self) -> Path | None:
 
         roots = {
-            LOOKUP_DATA_PREFIX: app.datastore_dirpath,
-            LOOKUP_DIR_PREFIX: app.contents_dirpath,
+            LOOKUP_DATA_PREFIX: self.app_ctx[4],
+            LOOKUP_DIR_PREFIX: self.app_ctx[2],
         }
 
         if self._prefix not in roots:
@@ -167,7 +171,7 @@ class LookupFileReference:
                 f"Reference escapes storage root: {self.url}"
             )
 
-        render_function = app.renderers.get("pyformat")
+        render_function = self.pyonir_app.renderers.get("pyformat")
         path = Path(render_function(str(path)))
         return path if path.exists() else None
 
@@ -177,7 +181,7 @@ class LookupFileReference:
         return value.startswith(prefixes)
 
     @classmethod
-    def from_ref(cls, value: str) -> "LookupFileReference":
+    def from_ref(cls, value: str, app_ctx: AppCtx | None = None) -> "LookupFileReference":
         prefixes = (LOOKUP_DATA_PREFIX, LOOKUP_DIR_PREFIX)
         parts = urlsplit(value)
 
@@ -216,6 +220,7 @@ class LookupFileReference:
             filename=path.name,
             lookup_field=lookup_field,
             value=value,
+            app_ctx=app_ctx,
             _prefix=prefix,
             _query_params=dict(
                 parse_qsl(
@@ -262,33 +267,64 @@ class PyonirFile:
         self.is_page = None
         self._retry = []
         # Page specific attributes
-        if not self.text_string:
-            ctx_name, ctx_url, contents_dirpath, ssg_path, datastore_path = app_ctx or ("", "", "", "", "",)
+        ctx_name, ctx_url, contents_dirpath, ssg_path, datastore_path = app_ctx or (
+            "", "", None, None, None
+        )
+        file_path = Path(file_path)
+        if not self.text_string and file_path.is_relative_to(contents_dirpath):
+
+            # Resolve relative path from contents directory
             contents_relpath = (
-                file_path.replace(contents_dirpath, "").lstrip("/") if contents_dirpath else ""
+                file_path.relative_to(contents_dirpath)
+                if contents_dirpath is not None
+                else None
             )
-            contents_dirname = contents_relpath.split("/")[0]
+
+            contents_dirname = contents_relpath.parts[0] if contents_relpath else ""
+
             is_page = contents_dirname == self._routes_dirname
-            self.file_contents_dirpath = contents_dirpath or self.file_dirpath
+
+            self.file_contents_dirpath = contents_dirpath or file_path.parent
             self.is_page = is_page
+
             self.is_home = (
-                is_page and contents_relpath == f"{self._routes_dirname}/index"
+                is_page
+                and contents_relpath == Path(self._routes_dirname) / "index"
             )
-            self.is_virtual_route = self.file_path.endswith(PyonirFile._virtual_route_filename)
-            # page attributes
+
+            self.is_virtual_route = (
+                file_path.name == PyonirFile._virtual_route_filename
+            )
+
+            # Page attributes
             if not self.is_virtual_route:
-                surl = (
-                    re.sub(rf"\b{contents_dirname}/\b|\bindex\b", "", contents_relpath)
-                    if is_page
-                    else contents_relpath
-                )
-                slug = (
-                    f"{ctx_url or ''}/{surl}".lstrip("/")
-                    .rstrip("/")
-                    .lower()
-                    .replace(self.file_ext, "")
-                )
-                url = "/" if self.is_home else "/" + slug
+                if contents_relpath is not None:
+                    route_path = (
+                        Path(*contents_relpath.parts[1:])
+                        if is_page
+                        else contents_relpath
+                    )
+
+                    # Remove index filename for page routes
+                    if is_page and route_path.stem == "index":
+                        route_path = route_path.parent
+                    else:
+                        route_path = route_path.with_suffix("")
+
+                    surl = route_path.as_posix()
+                    if surl == ".":
+                        surl = ""
+                else:
+                    surl = ""
+
+                slug = "/".join(
+                    part.strip("/")
+                    for part in (ctx_url or "", surl)
+                    if part and part.strip("/")
+                ).lower()
+
+                url = "/" if self.is_home else f"/{slug}"
+
                 self.data["url"] = url
                 self.data["slug"] = slug
 
@@ -325,7 +361,7 @@ class PyonirFile:
             v = None
             if route_path != target_route: continue
             if isinstance(retry_value, LookupFileReference):
-                v = retry_value.resolve()
+                v = retry_value.resolve(self.app_ctx)
             if callable(route_callback):
                 v = route_callback(retry_value)
             update_nested(key.split('.'), self.data, data_update=v)
@@ -479,7 +515,8 @@ class PyonirFile:
         page: BasePage = self.to_schema(schema=BasePage)
         app_ctx = req.ctx_app
         app_ctx.apply_globals({"prevNext": self.prev_next, "page": page, "request": req})
-        html = app_ctx.TemplateEnvironment.get_template(page.template).render()
+        self.apply_renderer(req.file_route_renderers)
+        html = app_ctx.template_environment.get_template(page.template).render()
         return html
 
     def render_json(self, data_value: any = None) -> str:
@@ -488,7 +525,7 @@ class PyonirFile:
         data = data_value or self
         return to_json(data)
 
-    def generate_static_file(self, page_request: "PyonirRequest" = None, rtn_results=False):
+    def generate_static_file(self, page_request: "PyonirASGIRequest" = None, rtn_results=False):
         """Generate target file as html or json. Takes html or json content to save"""
         from ..utils import create_file
         from ..server.request import PyonirASGIRequest
@@ -496,30 +533,25 @@ class PyonirFile:
         count = 0
         html_data = None
         json_data = None
-        ctx_static_path = (
-            self.app_ctx[3] if self.app_ctx else ""
-        )
+        ctx_static_path = self.app_ctx[3]
+        ctx_static_route = self.app_ctx[1]
+        ctx_app = page_request.ctx_app
         slug = self.data.get("slug")
-        is_plgn_pg = self.app_ctx[1].endswith(slug.strip('/')) if self.app_ctx[1] else False
-        slug = '' if is_plgn_pg else slug
-        ctx_static_path = self.app_ctx[3] if is_plgn_pg else ctx_static_path
-        # -- Get static paths --
-        path_to_static_api = os.path.join(
-            ctx_static_path, self.app.API_DIRNAME, slug, "index.json"
-        )
-        path_to_static_html = os.path.join(ctx_static_path, slug, "index.html")
 
-        def render_save():
-            # -- Render Content --
-            html_data = self.render_html(page_request)
-            json_data = self.to_dict()
-            # -- Save contents --
-            create_file(path_to_static_html, html_data)
-            create_file(path_to_static_api, json_data)
-            return 2
+        path_to_static_api = ctx_static_path / ctx_app.API_DIRNAME / slug / "index.json"
+        path_to_static_html = ctx_static_path  / slug / "index.html"
 
+        # -- Render Content --
+        html_data = self.render_html(page_request)
+        json_data = self.render_json({
+            "status_code": 200,
+            "message": "static",
+            "data": self.data,
+        })
 
-        count += render_save()
+        # -- Save contents --
+        count += create_file(str(path_to_static_html), html_data)
+        count += create_file(str(path_to_static_api), json_data)
 
         # if page_request:
         #     for pgnum in range(1, page_request.paginate):
@@ -832,10 +864,10 @@ def deserialize_line(line_value: str, container_type: Any = None, file_ctx: Pyon
     elif isinstance(container_type, list):
         return [deserialize_line(v, file_ctx=file_ctx)  for v in line_value.split(', ')]
     elif line_value.startswith((LOOKUP_DIR_PREFIX, LOOKUP_DATA_PREFIX, LOOKUP_CALLER_PREFIX, LOOKUP_FILE_PREFIX)):
-        lf = LookupFileReference.from_ref(line_value)
+        lf = LookupFileReference.from_ref(line_value, app_ctx=file_ctx.app_ctx)
         if not lf.path:
             track_virtual_retry(file_ctx, value=lf, extra_context=ctx)
-        return lf.resolve(file_ctx.app)
+        return lf.resolve(file_ctx.app_ctx)
     elif line_value.startswith('$'):
         return execute_renderer(file_ctx, render_key="pyformat", input_value=line_value.lstrip('$'), extra_context=ctx)
         # return process_lookups(line_value, file_ctx=file_ctx)

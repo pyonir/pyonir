@@ -1,8 +1,9 @@
+from __future__ import annotations
 import os
 
 from jinja2 import Environment
 
-from pyonir import Pyonir
+# from pyonir import Pyonir
 
 
 class PyonirTemplateEnvironment(Environment):
@@ -44,7 +45,8 @@ class PyonirTemplateEnvironment(Environment):
         # from pyonir.server.request import PyonirRoute
         rmaps = self._app.server.route_map if self._app.server else {}
         route = rmaps.get(route_name)
-        return route.path if route else f"/{route_name}"
+        ctx_root = self._app.template_environment.globals["request"].ctx_app.endpoint
+        return route.path if route else ctx_root or f"/{route_name}"
 
     def load_template_path(self, template_path: str, priority: bool = False):
         """Adds template path to file loader"""

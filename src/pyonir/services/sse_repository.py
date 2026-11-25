@@ -1,9 +1,13 @@
+from __future__ import annotations
 import asyncio
 import json
 import uuid
 
 from dataclasses import dataclass, field
 from typing import Any, AsyncGenerator, Dict, Optional
+
+from pyonir.services.service import AppCoT
+from pyonir.services import PyonirService
 
 
 @dataclass
@@ -15,7 +19,7 @@ class SSEClient:
     connected: bool = True
 
 
-class PyonirSSE:
+class PyonirSSE(PyonirService):
     """
     Reusable Server-Sent Events service.
 
@@ -23,12 +27,8 @@ class PyonirSSE:
     No dependency on Pyonir request or application classes.
     """
 
-    def __init__(
-        self,
-        retry: int = 1000,
-        heartbeat: float = 15.0,
-        max_queue_size: int = 100,
-    ):
+    def __init__(self, pyonir_app: AppCoT, retry: int = 1000, heartbeat: float = 15.0, max_queue_size: int = 100):
+        super().__init__(pyonir_app)
         if retry < 0:
             raise ValueError("retry must be non-negative")
         if heartbeat <= 0:
@@ -213,6 +213,7 @@ class PyonirSSE:
 
         finally:
             self.disconnect(client.id)
+
 
 class PyonirSSEManager:
 

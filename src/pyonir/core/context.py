@@ -15,3 +15,6 @@ def get_current_app() -> Pyonir:
         )
 
     return app
+
+def set_current_app(app: Pyonir):
+    _current_app.set(app)

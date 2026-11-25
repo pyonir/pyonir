@@ -2,6 +2,21 @@ import json
 import os, re, unicodedata
 from pathlib import Path
 
+def copy_assets(src: str, dst: str, purge: bool = True, ignore: list[str] = None) -> None:
+    """Copies files from a source directory into a destination directory with option to purge destination"""
+    import shutil
+    from shutil import ignore_patterns
+    # print(f"{PrntColrs.OKBLUE}Coping `{src}` resource into {dst}{PrntColrs.RESET}")
+    if ignore is None: ignore = []
+    try:
+        if os.path.exists(dst) and purge:
+            shutil.rmtree(dst)
+        if os.path.isfile(src):
+            shutil.copyfile(src, dst)
+        if os.path.isdir(src):
+            shutil.copytree(src, dst, ignore=ignore_patterns(*ignore, '__pycache__', '*.pyc', 'tmp*', 'node_modules', '.*'))
+    except Exception as e:
+        raise
 
 def slugify_filename(method_name: str, ext: str | None = None) -> str:
     """
@@ -49,7 +64,7 @@ def create_file(file_abspath: str, data: any = None, is_json: bool = False, mode
     def write_file(file_abspath, data, is_json=False, mode='w'):
         import json
         with open(file_abspath, mode, encoding="utf-8") as f:
-            if is_json:
+            if is_json and isinstance(data, dict):
                 json.dump(data, f, indent=2, sort_keys=True, default=json_serial)
             else:
                 f.write(data)
@@ -86,3 +101,15 @@ def open_file(file_path: str, rtn_as: str = "string"):
             return (
                 {"error": __file__, "message": str(e)} if rtn_as == "json" else []
             )
+
+class PrntColrs:
+    RESET = '\033[0m'
+    HEADER = '\033[95m'
+    OKBLUE = '\033[94m'
+    OKCYAN = '\033[96m'
+    OKGREEN = '\x1b[0;92;49m'
+    WARNING = '\033[93m'
+    FAIL = '\033[91m'
+    ENDC = '\033[0m'
+    BOLD = '\033[1m'
+    UNDERLINE = '\033[4m'

@@ -233,7 +233,7 @@ class PyonirMediaService:
         self._storage_dirpath: Path = Path(self.pyonir_app.uploads_dirpath)
         """Location on fs to save file uploads. defaults to app uploads_dirpath"""
         self._default_upload_options = PyonirMediaUploadOptions(directory=self._storage_dirpath)
-        app.server.add_static_route('/uploads', self._storage_dirpath)
+        app.server.add_static_route('/uploads', self._storage_dirpath, name=f"pyonir_media.{self.default_media_dirname}")
 
     @property
     def pyonir_app(self) -> Pyonir:

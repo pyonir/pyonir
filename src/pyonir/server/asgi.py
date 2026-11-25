@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Dict
 
 from .exceptions import PyonirException
 from pyonir import Pyonir
@@ -16,6 +16,7 @@ class PyonirASGIServer:
     app: Pyonir
     routes: list[PyonirRoute] = field(default_factory=list)
     static_routes: list[PyonirRoute] = field(default_factory=list)
+    _route_map: Dict[str, Any] = field(default_factory=dict)
     _middlewares: list[tuple[Callable, dict[str, Any]]] = field(
         default_factory=list,
         repr=False,
@@ -37,12 +38,19 @@ class PyonirASGIServer:
         if ROUTES and len(self.routes) == 0:
             self.routes.extend(ROUTES)
 
+        for r in self.static_routes:
+            self._route_map[r.name] = r
+
     def __post_init__(self): ...
 
     async def __call__(self, scope, receive, send):
         from ..core.context import _current_app
         _current_app.set(self.app)
         await self.stack(scope, receive, send)
+
+    @property
+    def route_map(self):
+        return self._route_map
 
     async def _handle_request(self, scope, receive, send):
 
@@ -117,11 +125,13 @@ class PyonirASGIServer:
                 message = await receive()
 
                 if message["type"] == "lifespan.startup":
+                    await self.pyonir_app.startup()
                     await send({
                         "type": "lifespan.startup.complete",
                     })
 
                 elif message["type"] == "lifespan.shutdown":
+                    await self.pyonir_app.shutdown()
                     await send({
                         "type": "lifespan.shutdown.complete",
                     })
@@ -136,19 +146,21 @@ class PyonirASGIServer:
             )
 
     @staticmethod
-    def add_static_route(slug: str, directory: Path | str, security: dict | None = None):
+    def add_static_route(slug: str, directory: Path | str, name: str = None, security: dict | None = None):
         from ..server.registry import STATIC_ROUTES
         _route = "/" + slug.strip("/")
         path = Path(directory).expanduser().resolve()
 
         if not path.is_dir():
             raise NotADirectoryError(path)
-
-        STATIC_ROUTES.append(PyonirRoute(is_static=True, endpoint=_route, path=path, security=security))
+        name = name or path.name
+        STATIC_ROUTES.append(PyonirRoute(name=name, is_static=True, endpoint=_route, path=path, security=security))
 
     def add_route(self, handler: Callable, path: str, methods: list[str]|None = None, security: list[Callable] = None, **kwargs):
+        name = kwargs.get('name')
         pr = PyonirRoute(
                 path=path,
+                name=name,
                 handler=handler,
                 methods=[m.upper() for m in methods or ["get"]],
                 security=security,
@@ -156,6 +168,7 @@ class PyonirASGIServer:
                 kwargs=kwargs
             )
         self.routes.append(pr)
+        self._route_map[name] = pr
 
     @staticmethod
     async def send_response(send: Callable, response: PyonirASGIResponse, receive: Callable):

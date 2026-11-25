@@ -3,12 +3,14 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from starlette.datastructures import UploadFile
-from typing import Callable, Any, BinaryIO, TypeAlias
+from typing import Callable, Any, BinaryIO, TypeAlias, Generic
 
 from pyonir import Pyonir
 from .exceptions import PyonirException
 from ..core.parser import PyonirFile
 from ..server.websocket import PyonirWebSocketClient, PyonirWebSocketManager
+from ..types import PyonirBase
+from ..types.common import AppT
 from ..utils import DynamicDictObject
 
 from ..core.mappers import UnwrappedType
@@ -188,7 +190,7 @@ class PyonirUploadedFile:
         }
 
 @dataclass
-class PyonirASGIRequest:
+class PyonirASGIRequest(Generic[AppT]):
     app: Pyonir
     scope: dict[str, Any] = field(default_factory=dict)
     query_params: dict = field(default_factory=dict)
@@ -204,7 +206,7 @@ class PyonirASGIRequest:
     """Header parameters assigned on response from file route"""
     file_route_security: dict = field(default_factory=dict)
     """Security parameters derived from file route"""
-    ctx_app: Pyonir | None = None
+    ctx_app: PyonirBase | None = None
     """Pyonir application context based on url"""
     _security: PyonirAuthSecurity | None = None
     _headers: dict | None = None
@@ -221,8 +223,9 @@ class PyonirASGIRequest:
     )
 
     def __post_init__(self):
+        if self.app.SSG_IN_PROGRESS: return
         from urllib.parse import parse_qs
-        self.ctx_app = self.pyonir_app
+        self.ctx_app = self.get_route_ctx_app()
         self.ctx_app.apply_globals({"request": self})
         query_params = parse_qs(
             self.scope.get("query_string", b"").decode("latin-1"),
@@ -236,12 +239,12 @@ class PyonirASGIRequest:
         }
 
         self.query_params = query_data
-        if not self.route_handler and len(self.pyonir_app.server.routes):
+        if len(self.pyonir_app.server.routes):
             self.route_handler = self.get_route()
         self.file_route = self.resolve_route_file() # file-base route
 
     @property
-    def pyonir_app(self) -> Pyonir:
+    def pyonir_app(self) -> AppT:
         """Main pyonir application"""
         return self.app
 
@@ -315,9 +318,14 @@ class PyonirASGIRequest:
     @property
     def use_handler(self) -> bool:
         """Determines when request should call route handler"""
-        if self.is_sse: return True
         rh = self.route_handler
+        if self.is_sse and rh is not None: return True
         return rh is not None and rh.allows_request(self.method)
+
+    @property
+    def has_redirect(self) -> bool:
+        form_redirect = self.params.get('redirect_to', self.params.get('next'))
+        return self.headers.get('location') is not None or form_redirect
 
     def allowed_request_method(self, method: str | None = None) -> bool:
         if self.is_sse: return True
@@ -332,7 +340,7 @@ class PyonirASGIRequest:
     def redirect_url(self):
         """Redirect path provided by client and defaults to current url"""
         _params = self.params
-        _url = _params.get('redirect_to') or _params.get('next')
+        _url = _params.get('redirect_to') or _params.get('next') or self.headers.get('location')
         fallback = self.referrer if self.method != 'GET' else self.url
         return get_safe_redirect_url(target_url=_url, fallback_url= str(fallback))
 
@@ -354,7 +362,7 @@ class PyonirASGIRequest:
 
         return messages
 
-    def process_file_annotations(self, derived_data: dict|None = None, is_virtual: bool = False):
+    def process_file_annotations(self, derived_data: dict|None = None):
         """Extracts annotated response values from a file"""
         from ..utils import merge_dict
         from ..core.parser import RENDER_KEY
@@ -368,23 +376,17 @@ class PyonirASGIRequest:
         file_security = annotated_data.pop("@security", {})
         file_response = annotated_data.pop("@response", {})
         file_headers = annotated_data.pop("headers", {})
-        # file_json_responses = annotated_data.pop("responses", {})
-        # file_security_responses = file_security.get('responses')
-        # file_redirect = annotated_data.pop("redirect", None) or annotated_data.pop("redirect_to", None)
 
-        # if file_security_responses:
-        #     # Override API response messages configured by route file
-        #     self.security.responses.add_responses(file_security_responses)
         if file_resolvers:
-            _resolver_methods = [method for key in file_resolvers for method in key.split('|') ]
-            _is_allowed = self.method in _resolver_methods
-            file_resolvers = file_resolvers.get(self.method) or (self.is_websocket and file_resolvers.get('WS')) or {}
-            resolver_module_path = file_resolvers.pop("call", None)
+            _resolver_methods = [method for key in file_resolvers for method in key.split('|') if '|' in key ] or [self.method]
+            method_key = "|".join(_resolver_methods)
+            file_resolvers = file_resolvers.get(method_key) or (self.is_websocket and file_resolvers.get('WS')) or {}
+            resolver_module_path = file_resolvers.pop("call", "")
             if resolver_module_path:
                 _handler = self.ctx_app.reload_resolver(resolver_module_path)
                 self.route_handler = PyonirRoute(handler=_handler, methods=_resolver_methods)
-                self.process_file_annotations(file_resolvers)
-                self.body.update(file_resolvers)
+            self.process_file_annotations(file_resolvers)
+            self.body.update(file_resolvers)
 
         if file_response:
             self.process_file_annotations(file_response)
@@ -399,17 +401,11 @@ class PyonirASGIRequest:
         if file_renderers:
             # normalize renders
             nr: RenderCtx = [(self.pyonir_app.renderers.get(r), file_renderers[r], self.ctx_app) for r in file_renderers.keys()]
-            self.file_route_renderers = nr #merge_dict_lists_unique(file_renderers, self.file_route_renderers)
+            self.file_route_renderers = nr
 
         if file_require: # response value must have valid value
             self.file_route_requires.extend([*file_require.keys()])
             annotated_data.update(file_require)
-
-        # if is_virtual:
-        #     self.body.update(annotated_data)
-        # if file_json_responses:
-        #     self.json_responses.add_responses(file_json_responses)
-
 
     async def receive_payload(self, receive: Callable):
         """Parse request body fields and collect uploaded files."""
@@ -519,8 +515,21 @@ class PyonirASGIRequest:
         ctx_virtual_file.data = {**wildcard_params, **ctx_virtual_file.data.get(target_path, {})}
         ctx_virtual_file.retry_virtual(target_path)
 
-        self.process_file_annotations(ctx_virtual_file.data, is_virtual=True)
+        self.process_file_annotations(ctx_virtual_file.data)
         return ctx_virtual_file
+
+    def get_route_ctx_app(self) -> PyonirBase:
+        """Sets sub application context based on the request url"""
+
+        req_ctx = None
+        for plg, is_active in self.pyonir_app.activated_plugins:
+            if plg.endpoint is None or not is_active:
+                continue
+            if plg.endpoint[1:] in self.url.parts[1:]:
+                req_ctx = plg
+                print(f"Request has switched to {plg.name} context")
+                break
+        return req_ctx or self.pyonir_app
 
     def get_route(self) -> PyonirRoute | None:
         """discover matching route from request"""
@@ -545,9 +554,11 @@ class PyonirASGIRequest:
             self.route_handler_res = PyonirASGIResponse.not_authorized(self)
             return
 
+        await self.ctx_app.before_request(self)
+
         route_handler_res = await self.route_handler.resolve(request=self) if self.use_handler else PyonirASGIResponse(self)
 
-        if route_handler_res is None and self.method != 'GET' and not self.is_api:
+        if (route_handler_res is None and self.method != 'GET' and not self.is_api) or self.has_redirect:
             route_handler_res = self.redirect(self.redirect_url(), ResponseStatus.SEE_OTHER)
 
         if not isinstance(route_handler_res, PyonirASGIResponse):
@@ -566,11 +577,9 @@ class PyonirASGIRequest:
         application's file system. If no matching file or virtual route is found,
         a 404 page is returned.
         """
-
-        import os
         if self.is_static or not self.ctx_app: return
 
-        is_api = self.parts and self.parts[0] == self.ctx_app.API_DIRNAME
+        # is_api = self.parts and self.parts[0] == self.ctx_app.API_DIRNAME
         ctx_route, ctx_paths = self.ctx_app.request_paths or ("", [])
         ctx_route = ctx_route or ""
         ctx_slug = ctx_route[1:]
@@ -594,23 +603,25 @@ class PyonirASGIRequest:
             return
 
         for root_path in ctx_paths:
-            if route_file: break
-            if not is_api and root_path.endswith(self.ctx_app.API_DIRNAME):
+            if route_file:
+                break
+
+            if not self.is_api and root_path.name == self.ctx_app.API_DIRNAME:
                 continue
-            category_index = os.path.join(root_path, *request_segments, "index.md")
-            single_page = (
-                os.path.join(root_path, *request_segments) + self.ctx_app.EXTENSIONS["file"]
-            )
-            generated_page = (
-                os.path.join(
-                    root_path, self.ctx_app.GENERATED_API_DIRNAME, *request_segments
-                )
-                + self.ctx_app.EXTENSIONS["file"]
-            )
+
+            route_path = root_path.joinpath(*request_segments)
+            file_ext = self.ctx_app.EXTENSIONS["file"]
+
+            category_index = route_path / f"index{file_ext}"
+            single_page = route_path.with_suffix(file_ext)
+            generated_page = route_path.joinpath(self.ctx_app.GENERATED_API_DIRNAME, *request_segments).with_suffix(file_ext)
 
             for candidate in (category_index, single_page, generated_page):
-                if os.path.exists(candidate):
-                    route_file = PyonirFile(candidate, app_ctx=self.ctx_app.app_ctx)
+                if candidate.is_file():
+                    route_file = PyonirFile(
+                        candidate,
+                        app_ctx=self.ctx_app.app_ctx,
+                    )
                     self.process_file_annotations(route_file.data)
                     break
 
@@ -651,6 +662,7 @@ class PyonirASGIRequest:
             self._is_disconnected = True
 
         return self._is_disconnected
+
 
 @dataclass
 class PyonirASGIStreamingRequest(PyonirASGIRequest):
@@ -721,7 +733,7 @@ def _get_virtual_route_params(
 
     if is_wildcard:
         path_params.update(wildcard_data)
-    return path_params, is_match, ('*' if is_wildcard else regex_path)
+    return path_params, is_match, ('*' if is_wildcard else regex_path if is_match else '')
 
 def _matching_route(
         route_path: str,
@@ -762,3 +774,5 @@ def get_safe_redirect_url(target_url: str | None, fallback_url: str) -> str:
     # Reject control characters and backslashes.
     if re.search(r'[\x00-\x20\x7f\\]', target_url):
         return fallback_url
+
+    return target_url

@@ -30,7 +30,7 @@ dependencies = [
     "starlette",
     "starlette_session",
     "starlette_wtf",
-    "uvicorn",
+    "granian",
     "webassets",
 ]
 

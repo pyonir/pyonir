@@ -17,6 +17,7 @@ from typing import (
     get_type_hints,
 )
 
+from pyonir.types.common import AppCtx
 
 is_sqlmodel_field = lambda t: callable(getattr(t,'default_factory', None))
 
@@ -515,11 +516,12 @@ def is_optional_type(tp):
     return get_origin(tp) is Union and type(None) in get_args(tp)
 
 
-def lookup_fk(value: str):
+def lookup_fk(value: str, app_ctx: AppCtx | None = None):
     from ..core.parser import LookupFileReference
-    is_json = value.strip().startswith(('{','[')) if isinstance(value, str) else False
-    if LookupFileReference.has_ref(value):
-        lfr = LookupFileReference.from_ref(value=value)
+    is_str = isinstance(value, str)
+    is_json = value.strip().startswith(('{','[')) if is_str else False
+    if is_str and LookupFileReference.has_ref(value):
+        lfr = LookupFileReference.from_ref(value=value, app_ctx=app_ctx)
         ...
     if is_json:
         value = json.loads(value)

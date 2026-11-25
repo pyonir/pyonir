@@ -275,5 +275,5 @@ class PyonirAuthService(ABC):
                                                        username=user_name)
         app_db: PyonirDatabaseService = self.pyonir_app.data_services
         app_db.save_to_file_system(new_usr_acct, update=True)
-        eusr = PyonirAuthUser.from_file(new_usr_acct.file_path)
+        eusr = PyonirAuthUser.from_file(new_usr_acct.file_path, app_ctx=self.pyonir_app.app_ctx)
         return new_usr_acct

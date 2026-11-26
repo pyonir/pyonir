@@ -3,10 +3,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple, TypeAlias, Any, Callable, TypeVar
 
-from pyonir.types import PyonirBase
+# from pyonir.types import PyonirBase
 
-AppT = TypeVar("AppT", bound=PyonirBase)
-AppCoT = TypeVar("AppCoT", bound=PyonirBase, covariant=True)
+AppT = TypeVar("AppT", bound='PyonirBase')
+AppCoT = TypeVar("AppCoT", bound='PyonirBase', covariant=True)
 
 # Routing
 

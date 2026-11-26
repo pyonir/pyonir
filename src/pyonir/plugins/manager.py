@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from typing import List, Dict, Callable
+from typing import List, Dict
 
-# from pyonir import PyonirBasePlugin
+from .base import PyonirBasePlugin
 from pyonir.types import PyonirProtocol
 
 
@@ -10,16 +10,16 @@ class PyonirPluginManager:
 
     def __init__(self, app: PyonirProtocol):
         self._app = app
-        self.installed_plugins: Dict[str, tuple[Callable, bool]] = {}
+        self.installed_plugins: Dict[str, tuple[PyonirBasePlugin, bool]] = {}
 
     @property
     def pyonir_app(self) -> PyonirProtocol:
         return self._app
 
     @property
-    def activated_plugins(self) -> List[PyonirBasePlugin]:
+    def activated_plugins(self) -> List[PyonirBasePlugin | None]:
         """Returns a list of currently activated plugins"""
-        return [plg for plg in self.installed_plugins.values() if plg]
+        return [plg for plg, is_active in self.installed_plugins.values() if is_active]
 
     def install_plugin(self, plugin_class: callable):
         """Installs a plugin"""
@@ -52,21 +52,3 @@ class PyonirPluginManager:
             if hasattr(plg_ins, "teardown"):
                 plg_ins.teardown()
             self.installed_plugins[plugin_module_path] = plg_ins, False
-
-    # def run_plugins(self, hook: PyonirHooks, data_value=None):
-    #     """Run plugin hooks"""
-    #     if not hook or not self.installed_plugins: return
-    #     hook = hook.lower()
-    #     for plg_id, plg in self.installed_plugins.items():
-    #         if not plg or not hasattr(plg, hook): continue
-    #         hook_method = getattr(plg, hook)
-    #         hook_method(data_value)
-    #
-    # async def run_async_plugins(self, hook: PyonirHooks, data_value=None):
-    #     """Run async plugin hooks"""
-    #     if not hook or not self.installed_plugins: return
-    #     hook_method_name = hook.lower()
-    #     for plg_id, plg in self.installed_plugins.items():
-    #         if not plg or not hasattr(plg, hook_method_name): continue
-    #         hook_method = getattr(plg, hook_method_name)
-    #         await hook_method(data_value)

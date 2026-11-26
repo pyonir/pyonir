@@ -7,14 +7,15 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Generic
 
-from . import PyonirProtocol
-# from .common import AppT
 
+# from .common import AppCoT
+
+from .common import AppCoT
 if TYPE_CHECKING:
     from ..core.parser import PyonirFile
 
 
-class PyonirBase:
+class PyonirBase(Generic[AppCoT]):
     """Concrete shared implementation; structurally satisfies PyonirProtocol."""
 
     VIRTUAL_ROUTES_FILENAME = ".virtual_routes"
@@ -56,7 +57,7 @@ class PyonirBase:
     GENERATED_API_DIRNAME = '@generated'
     HIDDEN_ROUTE_FILES_PREFIX = ('_', '.')
     is_plugin = False
-    pyonir_app: AppT | None = None
+    pyonir_app: AppCoT | None = None
 
     _app_dirpath: Path
     _name: str

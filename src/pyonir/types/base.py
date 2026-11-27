@@ -5,82 +5,97 @@ import inspect
 import textwrap
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Generic
+from typing import TYPE_CHECKING, Any, Callable, Generic, cast, Self, TypeVar
 
+from .common import AppCoT, AppCtx
+from ..core.configs import EXTENSIONS, VIRTUAL_ROUTES_FILENAME
 
-# from .common import AppCoT
-
-from .common import AppCoT
 if TYPE_CHECKING:
     from ..core.parser import PyonirFile
+
+T = TypeVar("T")
+
+class AppConfig:
+    """Default Pyonir application configuration."""
+    # path: Path
+
+    @classmethod
+    def from_path(
+        cls,
+        path: str | Path = ".env",
+        as_model: type[T] | AppCtx | None = None,
+    ) -> Self | T:
+        from ..utils import load_env, dict_to_class
+        from ..core.parser import PyonirFile
+        path = Path(path)
+
+        if path.exists() and path.name.endswith(EXTENSIONS['file']):
+            f = PyonirFile(path, app_ctx=as_model)
+            return cast(T, dict_to_class(f.data))
+
+        return cast(T, load_env(path, as_model=as_model))
+
+
+class EnvConfig:
+    """Environment configurations"""
+
 
 
 class PyonirBase(Generic[AppCoT]):
     """Concrete shared implementation; structurally satisfies PyonirProtocol."""
 
-    VIRTUAL_ROUTES_FILENAME = ".virtual_routes"
-    EXTENSIONS = {"file": ".md", "settings": ".json"}
-    THUMBNAIL_DEFAULT = (230, 350)
-    PROTECTED_FILES = {'.', '_', '<', '>', '(', ')', '$', '!', '._'}
-    IGNORE_FILES = {'.vscode', '.vs', '.DS_Store', '__pycache__', '.git'}
-    IGNORE_WITH_PREFIXES = ('.', '_', '<', '>', '(', ')', '$', '!', '._')
-    PAGINATE_LIMIT = 6
-    DATE_FORMAT = "%Y-%m-%d %I:%M:%S %p"
-    TIMEZONE = "US/Eastern"
-    MEDIA_EXTENSIONS = {
-        '.mp3', '.wav', '.aac', '.flac', '.ogg', '.m4a', '.wma', '.aiff', '.alac',
-        '.mp4', '.mov', '.avi', '.mkv', '.webm', '.flv', '.wmv', '.mpeg', '.mpg', '.3gp',
-        '.jpg', '.jpeg', '.png', '.gif', '.bmp', '.tiff', '.webp', '.svg', '.heic',
-        '.raw', '.cr2', '.nef', '.orf', '.arw', '.dng',
-        '.m3u', '.m3u8', '.pls', '.asx', '.m4v', '.ts',
-    }
-    SSG_IN_PROGRESS = False
-    APPS_DIRNAME = 'apps'
-    BACKEND_DIRNAME = 'backend'
-    FRONTEND_DIRNAME = 'frontend'
-    CONTENTS_DIRNAME = 'contents'
-    PLUGINS_DIRNAME = 'plugins'
-    THEMES_DIRNAME = 'themes'
-    CONFIGS_DIRNAME = 'configs'
-    TEMPLATES_DIRNAME = 'templates'
-    SSG_DIRNAME = 'static_site'
-    DATA_DIRNAME = 'data_stores'
-    UPLOADS_THUMBNAIL_DIRNAME = 'thumbnails'
-    UPLOADS_DIRNAME = 'uploads'
-    PUBLIC_ASSETS_DIRNAME = 'public'
-    FRONTEND_ASSETS_DIRNAME = 'static'
-    API_DIRNAME = 'api'
-    PAGES_DIRNAME = 'pages'
-    LOGS_DIRNAME = 'logs'
-    FILTERS_DIRNAME = 'filters'
-    API_ROUTE = f'/{API_DIRNAME}'
-    GENERATED_API_DIRNAME = '@generated'
-    HIDDEN_ROUTE_FILES_PREFIX = ('_', '.')
-    is_plugin = False
     pyonir_app: AppCoT | None = None
-
+    ssg_in_progress = False
+    # template_environment: PyonirTemplateEnvironment
     _app_dirpath: Path
-    _name: str
-    _endpoint: str
-    _configs: object
+    _plugin_dirpath: Path
+    _name: str | None = None
+    _endpoint: str | None = None
+    _configs: AppConfig
     _resolvers: dict[str, Any] = {}
     _virtual_file: PyonirFile | None = None
+    _is_plugin: bool = None
+
+
+    # Application directory conventions
+    backend_dirname: str = "backend"
+    frontend_dirname: str = "frontend"
+    contents_dirname: str = "contents"
+    plugins_dirname: str = "plugins"
+    themes_dirname: str = "themes"
+    configs_dirname: str = "configs"
+    templates_dirname: str = "templates"
+    ssg_dirname: str = "static_site"
+    data_dirname: str = "data_stores"
+    uploads_thumbnail_dirname: str = "thumbnails"
+    uploads_dirname: str = "uploads"
+    public_assets_dirname: str = "public"
+    frontend_assets_dirname: str = "static"
+    api_dirname: str = "api"
+    pages_dirname: str = "pages"
+    logs_dirname: str = "logs"
+    filters_dirname: str = "filters"
+    generated_api_dirname: str = '@generated'
 
     @property
-    def app_dirpath(self) -> Path:
-        return self._app_dirpath
+    def app_dirpath(self) -> Path | None:
+        return self._app_dirpath if not self._is_plugin else self.pyonir_app.app_dirpath
+
+    @property
+    def plugin_dirpath(self) -> Path | None:
+        return self._plugin_dirpath if self._is_plugin else None
 
     @property
     def name(self) -> str:
-        return self._name
+        return self._name or self._app_dirpath.name
 
     @property
-    def configs(self) -> Any:
+    def configs(self) -> AppConfig:
         return self._configs
 
     @property
     def endpoint(self) -> str | None:
-        return getattr(self.configs, 'url', self._endpoint) if self.is_plugin else None
+        return self._endpoint
 
     @property
     def app_ctx(self) -> tuple[str, str | None, Path, Path, Path]:
@@ -89,15 +104,15 @@ class PyonirBase(Generic[AppCoT]):
 
     @property
     def frontend_assets_route(self) -> str:
-        return f'/{self.FRONTEND_ASSETS_DIRNAME}'
+        return f'/{self.frontend_assets_dirpath.name}'
 
     @property
     def public_assets_route(self) -> str:
-        return f'/{self.PUBLIC_ASSETS_DIRNAME}'
+        return f'/{self.public_assets_dirpath.name}'
 
     @property
-    def uploads_route(self) -> str:
-        return f'/{self.UPLOADS_DIRNAME}'
+    def api_route(self):
+        return f"/{self.api_dirpath.name}"
 
     @property
     def request_paths(self) -> tuple[str | None, set[Path]]:
@@ -105,7 +120,7 @@ class PyonirBase(Generic[AppCoT]):
 
     @property
     def virtual_routes_filepath(self) -> Path | None:
-        candidate = self.pages_dirpath / f'{self.VIRTUAL_ROUTES_FILENAME}{self.EXTENSIONS["file"]}'
+        candidate = self.pages_dirpath / f'{VIRTUAL_ROUTES_FILENAME}{EXTENSIONS["file"]}'
         return candidate if candidate.is_file() else None
 
     @property
@@ -118,70 +133,71 @@ class PyonirBase(Generic[AppCoT]):
         self._virtual_file = PyonirFile(path, app_ctx=self.app_ctx)
         return self._virtual_file if self._virtual_file.file_exists else None
 
+
     @property
     def datastore_dirpath(self) -> Path:
-        return self.app_dirpath / self.DATA_DIRNAME
+        return self.app_dirpath / f"{self.name}_{self.data_dirname}"
 
     @property
     def frontend_assets_dirpath(self) -> Path:
-        return self.frontend_dirpath / self.FRONTEND_ASSETS_DIRNAME
+        return self.frontend_dirpath / self.frontend_assets_dirname
 
     @property
     def public_assets_dirpath(self) -> Path:
-        return self.frontend_dirpath / self.PUBLIC_ASSETS_DIRNAME
+        return self.frontend_dirpath / self.public_assets_dirname
 
     @property
     def ssg_dirpath(self) -> Path:
-        return self.app_dirpath / self.SSG_DIRNAME
+        return self.app_dirpath / self.ssg_dirname
 
     @property
     def logs_dirpath(self) -> Path:
-        return self.app_dirpath / self.LOGS_DIRNAME
+        return self.app_dirpath / self.logs_dirname
 
     @property
     def backend_dirpath(self) -> Path:
-        return self.app_dirpath / self.BACKEND_DIRNAME
+        return self.app_dirpath / self.backend_dirname
 
     @property
     def contents_dirpath(self) -> Path:
-        return self.app_dirpath / self.CONTENTS_DIRNAME
+        return self.app_dirpath / self.contents_dirname
 
     @property
     def template_filters_dirpath(self) -> Path:
-        return self.backend_dirpath / self.FILTERS_DIRNAME
+        return self.backend_dirpath / self.filters_dirname
 
     @property
     def frontend_dirpath(self) -> Path:
-        return self.app_dirpath / self.FRONTEND_DIRNAME
+        return self.app_dirpath / self.frontend_dirname
 
     @property
     def plugins_dirpath(self) -> Path:
-        return self.app_dirpath / self.PLUGINS_DIRNAME
+        return self.app_dirpath / self.plugins_dirname
 
     @property
     def frontend_templates_dirpath(self) -> Path:
-        return self.frontend_dirpath / self.TEMPLATES_DIRNAME
+        return self.frontend_dirpath / self.templates_dirname
 
     @property
     def pages_dirpath(self) -> Path:
-        return self.contents_dirpath / self.PAGES_DIRNAME
+        return self.contents_dirpath / self.pages_dirname
 
     @property
     def api_dirpath(self) -> Path:
-        return self.contents_dirpath / self.API_DIRNAME
+        return self.contents_dirpath / self.api_dirname
 
     @property
     def configs_dirpath(self) -> Path:
-        return self.contents_dirpath / self.CONFIGS_DIRNAME
+        return self.contents_dirpath / self.configs_dirname
 
     @property
     def uploads_dirpath(self) -> Path:
-        return self.contents_dirpath / self.UPLOADS_DIRNAME
+        return self.contents_dirpath / self.uploads_dirname
 
     def apply_globals(self, global_vars: dict = None):
         """Updates the jinja global variables dictionary"""
         if not global_vars: global_vars = {}
-        te = self.pyonir_app.template_environment if self.is_plugin else self.template_environment
+        te = self.template_environment if hasattr(self,'template_environment') else self.pyonir_app.template_environment
         te.globals.update({**te.context, **global_vars})
 
     def parse_file(self, file_path: str | Path, model: Any = None) -> PyonirFile:
@@ -202,9 +218,6 @@ class PyonirBase(Generic[AppCoT]):
             return None
         cls_path, meth_name = module_path.rsplit('.', 1)
         return import_module(cls_path, meth_name)
-
-    def teardown(self):
-        pass
 
     def generate_resolvers(
         self,
@@ -243,10 +256,10 @@ class PyonirBase(Generic[AppCoT]):
                 return '.'.join(filter(None, (namespace, method_name)))
 
         base_output = Path(output_dirpath) if output_dirpath is not None else self.api_dirpath
-        output_path = base_output / self.GENERATED_API_DIRNAME
+        output_path = base_output / self.generated_api_dirname
         if namespace:
             output_path = output_path / namespace
-        endpoint = (self.endpoint or self.API_ROUTE).rstrip('/')
+        endpoint = (self.endpoint or self.api_route).rstrip('/')
         print(f'Generating {name} API endpoint {endpoint} definitions for:')
 
         for method_name in endpoint_methods:
@@ -259,7 +272,7 @@ class PyonirBase(Generic[AppCoT]):
             if not meta:
                 continue
 
-            filename = f'{slugify_filename(method_name)}{self.EXTENSIONS["file"]}'
+            filename = f'{slugify_filename(method_name)}{EXTENSIONS["file"]}'
             target = output_path / filename
             metadata = textwrap.dedent(meta).replace(
                 '{method_import_path}', call_path(method_name)
@@ -284,5 +297,5 @@ class PyonirBase(Generic[AppCoT]):
     async def shutdown(self):
         print(f"Application: {self.name} stopping")
 
-    async def before_request(self, request: PyonirASGIRequest): ...
+    async def before_response(self, request: PyonirASGIRequest): ...
 

@@ -37,19 +37,23 @@ def import_package_modules(pkg_dirpath, as_list: bool = False, only_packages:boo
 
     return loaded_funcs
 
-def load_env(path=".env") -> 'EnvConfig':
+def load_env(path=".env", as_model=None) -> DynamicDictObject:
     import warnings
     from collections import defaultdict
-    # from pyonir.core.server import LOCAL_ENV
-    from ..services.data_repository import EnvConfig
+    from ..core.configs import LOCAL_ENV
     from ..utils import dict_to_class, coerce_bool
+
+
+
     # local is the default environment unless specified by system
-    env = os.getenv('APP_ENV') or 'LOCAL'
+    env = os.getenv('APP_ENV') or LOCAL_ENV
     env_data = defaultdict(dict)
     env_data['APP_ENV'] = env
+
     if not env:
         warnings.warn("APP_ENV not set. Defaulting to LOCAL mode. Expected one of LOCAL, DEV, PROD.", UserWarning)
-    if not os.path.exists(path): return dict_to_class(env_data, EnvConfig)
+    if not path.exists():
+        return dict_to_class(env_data, as_model)
 
     def set_nested(d, keys, value):
         """Helper to set value in nested dictionary using dot-separated keys."""
@@ -74,4 +78,4 @@ def load_env(path=".env") -> 'EnvConfig':
             keys = key.split(".")
             set_nested(env_data, keys, value)
 
-    return dict_to_class(env_data, EnvConfig)
+    return dict_to_class(env_data, as_model)

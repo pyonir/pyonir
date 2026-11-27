@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Tuple, List
@@ -20,7 +20,7 @@ class PageStatus(str):
 
 
 @dataclass
-class BasePage:
+class PyonirPage:
     """Represents a single page returned from a web request"""
     __alias__ = {'created_on': 'file_created_on', 'modified_on': 'file_modified_on'}
     template: str = 'pages.html'
@@ -30,11 +30,11 @@ class BasePage:
     created_on: datetime = None
     modified_on: datetime = None
     _category: str = ''
-    _subcategories: str = ''
+    _subcategories: list = field(default_factory=list)
 
     def __lt__(self, other) -> bool:
         """Compares two BasePage instances based on their created_on attribute."""
-        if not isinstance(other, BasePage):
+        if not isinstance(other, PyonirPage):
             return True
         return self.created_on < other.created_on
 

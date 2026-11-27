@@ -2,89 +2,67 @@ from enum import Enum
 from typing import TypeVar, Any, Generic, Tuple, Type, cast
 
 from ..core.logging import configure_logging
+from .base import PyonirPlugin
 from ..types.common import AppCoT
 
 logger = configure_logging()
 
-
-
-class ServiceState(str, Enum):
+class PluginState(str, Enum):
     INACTIVE = "inactive"
     STARTING = "starting"
     ACTIVE = "active"
     STOPPING = "stopping"
 
-class PyonirService(Generic[AppCoT]):
-    """Base interface for Pyonir application services."""
 
-    def __init__(self, pyonir_app: AppCoT):
-        self._pyonir_app = pyonir_app
-
-    @property
-    def pyonir_app(self) -> AppCoT:
-        """Return the application owning this service."""
-        return self._pyonir_app
-
-    @property
-    def name(self) -> str:
-        """Return the service name."""
-        return type(self).__name__
-
-    async def startup(self) -> None:
-        """Initialize service resources."""
-
-    async def run(self) -> None:
-        """Execute the service during application runtime."""
-
-    async def shutdown(self) -> None:
-        """Release service resources."""
-
-
-ServiceT = TypeVar(
-    "ServiceT",
-    bound=PyonirService[Any],
+PluginT = TypeVar(
+    "PluginT",
+    bound=PyonirPlugin[Any],
 )
 
-class PyonirServiceManager(Generic[AppCoT]):
+class PyonirPluginManager(Generic[AppCoT]):
     """Manage services throughout the Pyonir lifecycle."""
 
     def __init__(self, pyonir_app: AppCoT):
         self._pyonir_app = pyonir_app
 
         self._registry: list[
-            type[PyonirService[AppCoT]]
+            type[PyonirPlugin[AppCoT]]
         ] = []
 
         self._instances: dict[
-            type[PyonirService[AppCoT]],
-            PyonirService[AppCoT],
+            type[PyonirPlugin[AppCoT]],
+            PyonirPlugin[AppCoT],
         ] = {}
 
-        self._state = ServiceState.INACTIVE
+        self._state = PluginState.INACTIVE
 
     @property
     def pyonir_app(self) -> AppCoT:
         return self._pyonir_app
 
     @property
-    def state(self) -> ServiceState:
+    def state(self) -> PluginState:
         return self._state
 
     @property
     def is_active(self) -> bool:
-        return self._state == ServiceState.ACTIVE
+        return self._state == PluginState.ACTIVE
 
     @property
     def registered(self) -> tuple[
-        type[PyonirService[AppCoT]], ...
+        type[PyonirPlugin[AppCoT]], ...
     ]:
         """Return registered service classes."""
         return tuple(self._registry)
 
     @property
-    def instances(self) -> tuple[Type[PyonirService[AppCoT]], ...]:
+    def instances(self) -> tuple[Type[PyonirPlugin[AppCoT]], ...]:
         """Return instantiated services."""
         return tuple(self._instances.values())
+
+    @property
+    def activated_plugins(self):
+        return self.instances
 
     def __len__(self) -> int:
         return len(self._registry)
@@ -94,16 +72,16 @@ class PyonirServiceManager(Generic[AppCoT]):
 
     def install(
     self,
-    service: type[PyonirService[AppCoT]] | PyonirService[AppCoT],
+    service: type[PyonirPlugin[AppCoT]] | PyonirPlugin[AppCoT],
     ) -> None:
         """Register a service class or an existing instance."""
 
-        if self._state != ServiceState.INACTIVE:
+        if self._state != PluginState.INACTIVE:
             raise RuntimeError(
                 "Cannot install services during runtime"
             )
 
-        if isinstance(service, PyonirService):
+        if isinstance(service, PyonirPlugin):
             service_class = type(service)
 
             if service.pyonir_app is not self._pyonir_app:
@@ -119,23 +97,23 @@ class PyonirServiceManager(Generic[AppCoT]):
             self._instances[service_class] = service
 
         elif isinstance(service, type) and issubclass(
-            service, PyonirService
+            service, PyonirPlugin
         ):
             service_class = service
 
         else:
-            raise TypeError("Service must inherit from PyonirService")
+            raise TypeError("Service must inherit from PyonirPlugin")
 
         if service_class not in self._registry:
             self._registry.append(service_class)
 
     def uninstall(
         self,
-        service: type[PyonirService[AppCoT]],
+        service: type[PyonirPlugin[AppCoT]],
     ) -> None:
         """Remove a registered service."""
 
-        if self._state != ServiceState.INACTIVE:
+        if self._state != PluginState.INACTIVE:
             raise RuntimeError(
                 "Cannot uninstall services during runtime"
             )
@@ -143,34 +121,41 @@ class PyonirServiceManager(Generic[AppCoT]):
         if service in self._registry:
             self._registry.remove(service)
 
-    def get(self, service: type[ServiceT]) -> ServiceT:
-        """Retrieve a typed service instance."""
-
+    def get(self, plugin: type[PluginT] | str) -> PluginT | None:
+        """Retrieve a typed plugin instance."""
+        if isinstance(plugin, str):
+            for instance in self._instances.values():
+                if plugin in (instance.name, type(instance).__name__):
+                    return instance
+            return None
+            # raise LookupError(
+            #     f"Plugin '{plugin}' is not initialized"
+            # )
         try:
-            return cast(ServiceT, self._instances[service])
+            return cast(PluginT, self._instances[plugin])
         except KeyError:
             raise LookupError(
-                f"Service {service.__name__} is not initialized"
+                f"Service {plugin.__name__} is not initialized"
             ) from None
 
     def is_installed(
         self,
-        service: type[PyonirService[AppCoT]],
+        service: type[PyonirPlugin[AppCoT]],
     ) -> bool:
         return service in self._registry
 
     async def activate(self) -> None:
         """Initialize services and start runtime tasks."""
 
-        if self._state == ServiceState.ACTIVE:
+        if self._state == PluginState.ACTIVE:
             return
 
-        if self._state != ServiceState.INACTIVE:
+        if self._state != PluginState.INACTIVE:
             raise RuntimeError(
                 f"Cannot activate services while {self._state.value}"
             )
 
-        self._state = ServiceState.STARTING
+        self._state = PluginState.STARTING
 
         try:
             # Initialize services in registration order.
@@ -180,19 +165,19 @@ class PyonirServiceManager(Generic[AppCoT]):
                 await self._instances[service_class].startup()
 
 
-            self._state = ServiceState.ACTIVE
+            self._state = PluginState.ACTIVE
 
-        except BaseException:
-            await self._cleanup()
-            raise
+        except BaseException as be:
+            raise be
+            # await self._cleanup()
 
     async def deactivate(self) -> None:
         """Stop all services and release their resources."""
 
-        if self._state == ServiceState.INACTIVE:
+        if self._state == PluginState.INACTIVE:
             return
 
-        if self._state != ServiceState.ACTIVE:
+        if self._state != PluginState.ACTIVE:
             raise RuntimeError(
                 f"Cannot deactivate services while {self._state.value}"
             )
@@ -202,7 +187,7 @@ class PyonirServiceManager(Generic[AppCoT]):
     async def _cleanup(self) -> None:
         """Internal shutdown and startup failure rollback."""
 
-        self._state = ServiceState.STOPPING
+        self._state = PluginState.STOPPING
 
         try:
             # Shut down services in reverse installation order.
@@ -219,4 +204,5 @@ class PyonirServiceManager(Generic[AppCoT]):
 
         finally:
             self._instances.clear()
-            self._state = ServiceState.INACTIVE
+            self._state = PluginState.INACTIVE
+

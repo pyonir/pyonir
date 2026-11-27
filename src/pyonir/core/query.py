@@ -335,7 +335,7 @@ def query_fs(
     """Recursively yield matching files."""
 
     from ..core.parser import PyonirFile
-    from ..services.page_repository import BasePage
+    from ..core.page import PyonirPage
     from ..services.media_repository import PyonirMedia
     from ..core.mappers import dto_mapper
 
@@ -384,7 +384,7 @@ def query_fs(
         if model == "file":
             return pf
 
-        schema = model or (BasePage if pf.is_page else None)
+        schema = model or (PyonirPage if pf.is_page else None)
         return dto_mapper(pf, schema) if schema else pf
 
     for path in Path(abs_dirpath).rglob("*"):

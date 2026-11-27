@@ -8,10 +8,11 @@ from io import BytesIO
 from PIL import Image
 from PIL.ImageFile import ImageFile
 
-from pyonir import Pyonir
+from ..plugin import PyonirPlugin
 from ..core.context import get_current_app
 from ..core.query import CollectionQuery
 from ..server.request import PyonirUploadedFile
+from ..types.common import AppCoT
 
 MAX_BYTES = 5 * 1024 * 1024  # 5 MB limit
 
@@ -122,7 +123,7 @@ class PyonirMedia:
     _metadata: ImageMetadata | AudioMetadata | VideoMetadata | None = None
 
     @property
-    def pyonir_app(self) -> Pyonir:
+    def pyonir_app(self) -> AppCoT:
         return get_current_app()
 
     @property
@@ -218,12 +219,13 @@ class PyonirMediaUploadOptions:
     resize: tuple[int, int] | None = None
     model: Any = None
 
-class PyonirMediaService:
+class PyonirMediaService(PyonirPlugin[AppCoT]):
 
     default_media_dirname = "uploads"  # general directory name for all media types
 
-    def __init__(self, app: Pyonir, supported_formats: dict = None):
-        self._app = app
+    def __init__(self, pyonir_app: AppCoT, supported_formats: dict = None):
+        super().__init__(pyonir_app)
+        # self._app = app
         self.supported_formats = supported_formats or {
             ImageFormat.JPG,
             ImageFormat.PNG,
@@ -232,12 +234,9 @@ class PyonirMediaService:
         }
         self._storage_dirpath: Path = Path(self.pyonir_app.uploads_dirpath)
         """Location on fs to save file uploads. defaults to app uploads_dirpath"""
-        self._default_upload_options = PyonirMediaUploadOptions(directory=self._storage_dirpath)
-        app.server.add_static_route('/uploads', self._storage_dirpath, name=f"pyonir_media.{self.default_media_dirname}")
 
-    @property
-    def pyonir_app(self) -> Pyonir:
-        return self._app or get_current_app()
+        self._default_upload_options = PyonirMediaUploadOptions(directory=self._storage_dirpath)
+        pyonir_app.server.add_static_route('/uploads', self._storage_dirpath, name=f"pyonir_media.{self.default_media_dirname}")
 
     @property
     def storage_dirpath(self) -> Path:

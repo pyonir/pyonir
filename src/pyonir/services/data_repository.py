@@ -674,7 +674,7 @@ class PyonirDatabaseService:
         def process_column(field: UnwrappedType):
             col = field.column_name
             _v = get_attr(entity, col)
-            is_nullable = field.is_optional and _v is None
+            is_nullable = field.optional and _v is None
             if field in fkeys and _v is not None:
                 _v.created_by = entity.created_by
                 return self.insert(_v, as_upsert) if not is_nullable else None

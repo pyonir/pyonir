@@ -1,19 +1,24 @@
-from __future__ import annotations
+import inspect
+from pathlib import Path
 
+from pyonir.templating.environment import PyonirTemplateEnvironment
 from pyonir.types import PyonirBase
-from pyonir.templating import PyonirTemplateEnvironment
 from pyonir.types.common import AppCoT
 
 
-class PyonirBasePlugin(PyonirBase[AppCoT]):
+class PyonirPlugin(PyonirBase[AppCoT]):
+    """Base interface for Pyonir application services."""
 
-    def __init__(self, app: AppCoT):
-        self._pyonir_app = app
-        self.is_plugin = True
+    def __init__(self, pyonir_app: AppCoT):
+        self._pyonir_app = pyonir_app
+        self._is_plugin = True
+        self._name = type(self).__name__
+        self._plugin_dirpath = Path(inspect.getfile(type(self))).resolve().parent
+        # Assumption that module directory is within project account plugin
 
     @property
     def pyonir_app(self) -> AppCoT:
-        """Return the application owning this plugin."""
+        """Return the application owning this service."""
         return self._pyonir_app
 
     @property

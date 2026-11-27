@@ -1,48 +1,40 @@
 from __future__ import annotations
 
-import os
-import sys
+import inspect, os, sys
 from pathlib import Path
 from typing import Optional, Generator, List, Callable, Tuple, Any, Type
 
-from .context import set_current_app
+from .configs import LOCAL_ENV
 from .query import QueryOptions
-# from ..types import PyonirProtocol
 from ..types.common import AppRequestPaths
-from ..plugins import PyonirPluginManager
-from ..types.base import PyonirBase
-from ..utils import get_attr, load_env, merge_dict
+from ..plugin import PyonirPluginManager, PyonirPlugin
+from ..types.base import PyonirBase, EnvConfig, AppConfig
+from ..utils import get_attr, merge_dict
 
 # Pyonir settings
-root = Path(os.path.dirname(__file__)).parent
-PYONIR_DIRPATH = root
+PYONIR_DIRPATH = Path(os.path.dirname(__file__)).parent
 PYONIR_JINJA_DIRPATH = os.path.join(PYONIR_DIRPATH,'templating', 'jinja')
 PYONIR_JINJA_TEMPLATES_DIRPATH = os.path.join(PYONIR_JINJA_DIRPATH, "templates")
 PYONIR_JINJA_EXTS_DIRPATH = os.path.join(PYONIR_JINJA_DIRPATH, "extensions")
 PYONIR_JINJA_FILTERS_DIRPATH = os.path.join(PYONIR_JINJA_DIRPATH, "filters")
-
 PYONIR_DOCS_DIRPATH = os.path.join(PYONIR_DIRPATH, "docs")
 
 
 class Pyonir(PyonirBase):
 
     def __setattr__(self, name: str, value: Any) -> None:
-        from ..services import PyonirService
-        from ..services.service import PyonirServiceManager
-        if isinstance(value, PyonirService):
-            manager: PyonirServiceManager = self.__dict__.get("services")
-
-            if manager is None:
-                raise RuntimeError(
-                    "Service manager has not been initialized"
-                )
-            manager.install(value)
+        if isinstance(value, PyonirPlugin):
+            self.plugin_manager.install(value)
 
         super().__setattr__(name, value)
 
-    def __init__(self, app_entrypoint: str | Path,
+    async def __call__(self, scope, receive, send):
+        """Support as an ASGI callable application"""
+        await self.server(scope, receive, send)
+
+    def __init__(self, app_entrypoint: str | Path | None = None,
                  name: str | None = None,
-                 use_themes: bool = None):
+                 configs: AppConfig | None = None):
         """
         Initializes the Pyonir application context.
         :param app_entrypoint: application file initializing PyonirApp instance
@@ -51,34 +43,36 @@ class Pyonir(PyonirBase):
         """
         from pyonir import __version__
         from .parser import parse_markdown, PyonirFile
-        from ..templating import PyonirTemplateEnvironment, PyonirThemes
+        from ..templating.environment import PyonirTemplateEnvironment
         from ..server import PyonirASGIServer
-        from ..services import PyonirAuthService, PyonirDatabaseService, PyonirMediaService, PyonirService
-        from ..services.service import PyonirServiceManager
+        from ..services import PyonirAuthService, PyonirDatabaseService, PyonirMediaService
 
 
-        PyonirFile._routes_dirname = self.PAGES_DIRNAME
+        PyonirFile._routes_dirname = self.pages_dirname
         PyonirFile.app = self
-        _app_entry_path = Path(app_entrypoint)
+        self.app_entrypoint: str = app_entrypoint # application main.py file or the initializing file
+        self.version = __version__
+
+        _app_entry_path = (
+            Path(app_entrypoint).resolve()
+            if app_entrypoint is not None
+            else self._resolve_entrypoint()
+        )
+
         self._app_dirpath = _app_entry_path.parent # application main.py file or the initializing file
         self._name = name or self._app_dirpath.name # directory name of application
         self._resolvers = {}
         self._renderers = {}
-        self._configs: object = None
-        self._env: EnvConfig = load_env(os.path.join(self.app_dirpath, '.env'))
         self._static_paths = set()
+        self._endpoint = ''
+        self.ssg_in_progress = False
 
-        self.VERSION = __version__
-        self.app_entrypoint: str = app_entrypoint # application main.py file or the initializing file
-        self.themes: PyonirThemes | None = None # application themes
-        self.plugin_manager: PyonirPluginManager = PyonirPluginManager(self)
-        self.use_themes = use_themes or getattr(self.env, 'USE_THEMES', False)
-        """Serve frontend files from the frontend directory for HTML requests"""
+        self._configs: AppConfig = AppConfig.from_path(self.contents_dirpath / "configs.md", as_model=self.app_ctx)
+        self._env: EnvConfig = AppConfig.from_path(self.app_dirpath / '.env', as_model=EnvConfig)
         self.template_environment = PyonirTemplateEnvironment(self)
-        """Templating manager"""
-        self.services = PyonirServiceManager(self)
         self.server: PyonirASGIServer = PyonirASGIServer(self)
-        """ASGI server"""
+        self.plugin_manager: PyonirPluginManager = PyonirPluginManager(self)
+
         self.media_services: PyonirMediaService = PyonirMediaService(self)
         self.data_services: PyonirDatabaseService = PyonirDatabaseService(self)
         self.auth_services: PyonirAuthService = PyonirAuthService(self)
@@ -87,14 +81,6 @@ class Pyonir(PyonirBase):
         self.install_renderer(self.template_environment.render_python_string, name='pyformat')
         self.install_renderer(parse_markdown, name='md')
         self.server.install_routes()
-
-    async def __call__(self, scope, receive, send):
-        """Support as an ASGI callable application"""
-        await self.server(scope, receive, send)
-
-    @property
-    def active_theme(self):
-        return self.themes.active_theme if self.themes else None
 
     @property
     def session_key(self) -> str:
@@ -111,7 +97,7 @@ class Pyonir(PyonirBase):
 
     @property
     def is_dev(self) -> bool:
-        return getattr(self.env, 'APP_ENV') == 'LOCAL' and not self.SSG_IN_PROGRESS
+        return getattr(self.env, 'APP_ENV') == LOCAL_ENV
 
     @property
     def host(self) -> str:
@@ -142,7 +128,7 @@ class Pyonir(PyonirBase):
         return has_ssl_files and self.use_ssl
 
     @property
-    def activated_plugins(self) -> frozenset[PyonirBase]:
+    def activated_plugins(self) -> frozenset[PyonirPlugin]:
         return frozenset(self.plugin_manager.activated_plugins)
 
     # FILES
@@ -174,18 +160,11 @@ class Pyonir(PyonirBase):
         """Parent directory location for applications"""
         return os.path.dirname(self.app_dirpath)
 
-    @property
-    def datastore_dirpath(self) -> Path:
-        """Directory path for file system data storage is one level above the application directory
-        and labeled as {appname}_data_stores"""
-        default = os.path.join(self.app_account_dirpath, f"{self.name}_{self.DATA_DIRNAME}")
-        return Path(get_attr(self.env, 'app.datastore_dirpath') or default)
-
-    @property
-    def frontend_assets_dirpath(self) -> str:
-        """Directory location for template related assets"""
-        theme_assets_dirpath = self.themes.active_theme.static_dirpath if self.themes and self.themes.active_theme else None
-        return theme_assets_dirpath or os.path.join(self.frontend_dirpath, self.FRONTEND_ASSETS_DIRNAME)
+    # @property
+    # def frontend_assets_dirpath(self) -> Path:
+    #     """Directory location for template related assets"""
+    #     # theme_assets_dirpath = self.themes.active_theme.static_dirpath if self.themes and self.themes.active_theme else None
+    #     return Path(self.frontend_dirpath, self.frontend_assets_dirname)
 
     @property
     def static_paths(self) -> set:
@@ -193,7 +172,7 @@ class Pyonir(PyonirBase):
         paths = {
             (self.public_assets_route, self.public_assets_dirpath),
             (self.frontend_assets_route, self.frontend_assets_dirpath),
-            (self.uploads_route, self.uploads_dirpath)
+            # (self.uploads_route, self.uploads_dirpath)
         }
         return paths.union(self._static_paths) if self._static_paths else paths
 
@@ -206,124 +185,41 @@ class Pyonir(PyonirBase):
     def renderers(self):
         return self._renderers
 
+    @staticmethod
+    def _resolve_entrypoint() -> Path:
+        """Resolve the caller's application entry point."""
+
+        frame = inspect.currentframe()
+
+        try:
+            # Skip the resolver and Pyonir.__init__.
+            frame = frame.f_back.f_back
+
+            if frame is not None:
+                filepath = frame.f_globals.get("__file__")
+
+                if filepath:
+                    return Path(filepath).resolve()
+
+            raise RuntimeError(
+                "Unable to resolve application entry point. "
+                "Specify app_entrypoint explicitly."
+            )
+
+        finally:
+            del frame
+
     # SETUP
     def install_renderer(self, renderer: Callable, name: str | None = None):
         """Installs renderers for file parser"""
         name = name or renderer.__name__
         self._renderers[name] = renderer
 
-    def install_service(self, service_cls: Type[PyonirService]):
-        """Installs services"""
-        self.services.install(service_cls)
-
-    def install_plugin(self, plugin_cls: Type[PyonirBase]):
+    def install_plugin(self, plugin_cls: Type[PyonirPlugin]):
         """Install custom plugin for application"""
-        self.plugin_manager.install_plugin(plugin_cls)
+        self.plugin_manager.install(plugin_cls)
 
-    # def configure_themes(self):
-    #     """The Configures themes for application"""
-    #
-    #     from ..templating import PyonirThemes
-    #
-    #     themes_dir_path = os.path.join(self.frontend_dirpath, self.THEMES_DIRNAME)
-    #     if not self.use_themes or not os.path.exists(themes_dir_path):
-    #         print(f"Site is not configured to serve themes. {themes_dir_path} is not created or app isn't serving a frontend")
-    #         return
-    #
-    #     self.themes = PyonirThemes(themes_dir_path)
-    #     self.TemplateEnvironment.load_template_path(self.themes.themes_dirpath)
-    #     for n, t in self.themes.available_themes.items():
-    #         static_route = t.static_route or '/static'
-    #         self.server.add_static_route(static_route, t.static_dirpath)
-
-    # RUNTIME
-    async def before_request(self, pyonir_request: 'PyonirRequest'):
-        """Request method executed before server calls"""
-        pass
-
-    # def add_static_path(self, url: str, directory_path: str, route_name: str):
-    #     self._static_paths.add((url, directory_path))
-
-    def load_env(self, env_path: str):
-        from ..utils import load_env
-        self._env = load_env(env_path)
-
-    # def load_function_from_path(self, module_path: str) -> Optional[Callable]:
-    #     """Loads a function resolver from a module path"""
-    #     app_ctx = list(filter(lambda p: p.name == module_path.split('.')[0], self.activated_plugins))
-    #     app_ctx = app_ctx[0] if len(app_ctx) else self
-    #     resolver = app_ctx.reload_resolver(module_path)
-    #     return resolver or get_attr(app_ctx, module_path)
-
-    # def load_static_path(self,url: str, path: str) -> None:
-    #     """Loads a static file path into the application server"""
-    #     if os.path.exists(path):
-    #         self._static_paths.add((url, path))
-
-    # def load_routes(self, routes: List[PyonirRoute], endpoint: str = '') -> None:
-    #     """Loads a list of routes into the application server"""
-    #     self.server.register_routes(routes, endpoint)
-
-    # def apply_globals(self, global_vars: dict = None):
-    #     """Updates the jinja global variables dictionary"""
-    #     if not global_vars: global_vars = {}
-    #     self.TemplateEnvironment.globals.update({**self.TemplateEnvironment.context, **global_vars})
-
-    # def generate_nginx_config_file(self, template_path: str = None, context: dict = None) -> bool:
-    #     """Generates Nginx configuration file for the application"""
-    #     from pyonir.core.server import generate_nginx_conf
-    #     return generate_nginx_conf(self)
-
-    async def startup(self):
-        """ASGI lifespan.startup execution"""
-        await self.services.activate() # activates services
-        self.plugin_manager.activate_plugins() # activates installed plugins
-
-    def run(self, **server_options):
-        """Starts the Granian ASGI server."""
-        from granian import Granian
-        from granian.constants import Interfaces
-        static_routes = {
-                pr.endpoint: pr.path
-                for pr in self.server.static_routes or []
-            }
-
-        server_options = server_options or {}
-        server_target = server_options.pop('target','')
-        options = {
-            "target": server_target,
-            "address": self.host,
-            "port": int(self.port),
-            "interface": Interfaces.ASGI,
-            "log_level": "info",
-            "log_access": True,
-            "log_enabled": True,
-            "static_path_route": tuple(static_routes.keys()),
-            "static_path_mount": tuple(
-                path for path in static_routes.values()
-            ),
-        }
-
-        options.update(server_options)
-        print(f"""
-        /************** ASGI APP SERVER RUNNING on {'DEV' if self.is_dev else 'PROD'} ****************/
-            - App env: {self.VERSION}
-            - App name: {self.name}
-            - App domain: {self.domain}
-            - App host: {self.host}
-            - App port: {self.port}
-            - App sock: {self.unix_socket_filepath}
-            - App ssl_key: {self.ssl_key_file}
-            - App ssl_cert: {self.ssl_cert_file}
-            - App Server: Granian
-            - NGINX config: {self.nginx_config_filepath}
-            - System Version: {sys.version_info}
-        """)
-
-        Granian(**options).serve()
-
-
-
+    # RUNNERS
     def generate_static_website(self, exclude_routes: tuple = None):
         """Generates Static website"""
         import time
@@ -401,3 +297,59 @@ class Pyonir(PyonirBase):
         print(response)
         print(PrntColrs.RESET)
         return response
+
+    def run(self, **server_options):
+        """Starts the Granian ASGI server."""
+        from granian import Granian
+        from granian.constants import Interfaces
+        static_routes = {
+                pr.endpoint: pr.path
+                for pr in self.server.static_routes or []
+            }
+
+        server_options = server_options or {}
+        server_target = server_options.pop('target','')
+        options = {
+            "target": server_target,
+            "address": self.host,
+            "port": int(self.port),
+            "interface": Interfaces.ASGI,
+            "log_level": "info",
+            "log_access": True,
+            "log_enabled": True,
+            "static_path_route": tuple(static_routes.keys()),
+            "static_path_mount": tuple(
+                path for path in static_routes.values()
+            ),
+        }
+
+        options.update(server_options)
+        print(f"""
+        /************** ASGI APP SERVER RUNNING on {'DEV' if self.is_dev else 'PROD'} ****************/
+            - App env: {self.version}
+            - App name: {self.name}
+            - App domain: {self.domain}
+            - App host: {self.host}
+            - App port: {self.port}
+            - App sock: {self.unix_socket_filepath}
+            - App ssl_key: {self.ssl_key_file}
+            - App ssl_cert: {self.ssl_cert_file}
+            - App Server: Granian
+            - NGINX config: {self.nginx_config_filepath}
+            - System Version: {sys.version_info}
+        """)
+
+        Granian(**options).serve()
+
+    # RUNTIME
+    async def before_response(self, pyonir_request: 'PyonirRequest'):
+        """Request method executed before server calls"""
+        pass
+
+    async def startup(self):
+        """ASGI lifespan.startup execution"""
+        await self.plugin_manager.activate() # activates installed plugins
+
+    async def shutdown(self):
+        """ASGI lifespan.shutdown execution"""
+        await self.plugin_manager.deactivate()

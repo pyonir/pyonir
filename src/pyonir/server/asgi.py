@@ -41,8 +41,6 @@ class PyonirASGIServer:
         for r in self.static_routes:
             self._route_map[r.name] = r
 
-    def __post_init__(self): ...
-
     async def __call__(self, scope, receive, send):
         from ..core.context import _current_app
         _current_app.set(self.app)

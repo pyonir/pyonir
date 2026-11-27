@@ -10,6 +10,7 @@ from .exceptions import PyonirException
 from ..core.parser import PyonirFile
 from ..server.websocket import PyonirWebSocketClient, PyonirWebSocketManager
 from ..types import PyonirBase
+from ..core.configs import HIDDEN_ROUTE_PREFIX, EXTENSIONS
 from ..types.common import AppT
 from ..utils import DynamicDictObject
 
@@ -125,6 +126,9 @@ class PyonirRoute(PyonirHandler):
     is_static: bool = False
     security: "PyonirSecurityGuard | list[Callable] | None" = None
 
+    def __repr__(self):
+        return f"[PyonirRoute path={self.path}, handler={self.handler}]"
+
     def __post_init__(self):
         super().__post_init__()
         if self.endpoint and self.is_static:
@@ -223,7 +227,7 @@ class PyonirASGIRequest(Generic[AppT]):
     )
 
     def __post_init__(self):
-        if self.app.SSG_IN_PROGRESS: return
+        if self.app.ssg_in_progress: return
         from urllib.parse import parse_qs
         self.ctx_app = self.get_route_ctx_app()
         self.ctx_app.apply_globals({"request": self})
@@ -292,7 +296,7 @@ class PyonirASGIRequest(Generic[AppT]):
     @property
     def is_api(self):
         js_req = self.headers.get("content-type") == "application/json"
-        return (self.parts and self.parts[0] == self.ctx_app.API_DIRNAME) or js_req
+        return (self.parts and self.parts[0] == self.ctx_app.api_dirname) or js_req
 
     @property
     def is_static(self) -> bool:
@@ -506,7 +510,7 @@ class PyonirASGIRequest(Generic[AppT]):
         virt_path_params, is_match, target_path = _get_virtual_route_params(
             url=self.url,
             virtual_data=ctx_virtual_file.data,
-            api_endpoint=app_ctx.API_ROUTE,
+            api_endpoint=app_ctx.api_route,
         )
         if is_match:
             self.path_params = dict_to_class(virt_path_params)
@@ -522,8 +526,8 @@ class PyonirASGIRequest(Generic[AppT]):
         """Sets sub application context based on the request url"""
 
         req_ctx = None
-        for plg, is_active in self.pyonir_app.activated_plugins:
-            if plg.endpoint is None or not is_active:
+        for plg in self.pyonir_app.activated_plugins:
+            if plg.endpoint is None:
                 continue
             if plg.endpoint[1:] in self.url.parts[1:]:
                 req_ctx = plg
@@ -535,9 +539,10 @@ class PyonirASGIRequest(Generic[AppT]):
         """discover matching route from request"""
         from ..utils import dict_to_class
         routes: list[PyonirRoute] = self.pyonir_app.server.routes
+        ctx_api_path = self.ctx_app.api_route
 
         for route in routes:
-            path_params, is_match, route_key = _get_virtual_route_params(self.url, {route.path: None}, self.ctx_app.API_ROUTE)
+            path_params, is_match, route_key = _get_virtual_route_params(self.url, {route.path: None}, ctx_api_path)
             if path_params:
                 self.path_params = dict_to_class(path_params)
             if is_match:
@@ -554,7 +559,7 @@ class PyonirASGIRequest(Generic[AppT]):
             self.route_handler_res = PyonirASGIResponse.not_authorized(self)
             return
 
-        await self.ctx_app.before_request(self)
+        await self.ctx_app.before_response(self)
 
         route_handler_res = await self.route_handler.resolve(request=self) if self.use_handler else PyonirASGIResponse(self)
 
@@ -583,6 +588,7 @@ class PyonirASGIRequest(Generic[AppT]):
         ctx_route, ctx_paths = self.ctx_app.request_paths or ("", [])
         ctx_route = ctx_route or ""
         ctx_slug = ctx_route[1:]
+        ctx_api_dirname = self.ctx_app.api_dirname
 
         route_file = None
         virtual_route_file = self.get_virtual_route_data()
@@ -590,12 +596,12 @@ class PyonirASGIRequest(Generic[AppT]):
         request_segments = [
             segment
             for segment in self.parts
-            if segment and segment not in (self.ctx_app.API_DIRNAME, ctx_slug)
+            if segment and segment not in (ctx_api_dirname, ctx_slug)
         ]
 
         # Skip if no paths or route doesn't match
         has_private = any(
-            s.startswith(self.pyonir_app.HIDDEN_ROUTE_FILES_PREFIX)
+            s.startswith(HIDDEN_ROUTE_PREFIX)
             for s in request_segments
         )
 
@@ -606,15 +612,15 @@ class PyonirASGIRequest(Generic[AppT]):
             if route_file:
                 break
 
-            if not self.is_api and root_path.name == self.ctx_app.API_DIRNAME:
+            if not self.is_api and root_path.name == ctx_api_dirname:
                 continue
 
             route_path = root_path.joinpath(*request_segments)
-            file_ext = self.ctx_app.EXTENSIONS["file"]
+            file_ext = EXTENSIONS["file"]
 
             category_index = route_path / f"index{file_ext}"
             single_page = route_path.with_suffix(file_ext)
-            generated_page = route_path.joinpath(self.ctx_app.GENERATED_API_DIRNAME, *request_segments).with_suffix(file_ext)
+            generated_page = route_path.joinpath(self.ctx_app.generated_api_dirname, *request_segments).with_suffix(file_ext)
 
             for candidate in (category_index, single_page, generated_page):
                 if candidate.is_file():

@@ -5,9 +5,10 @@ from .auth import PyonirAuthSecurity, PyonirAuthService, PyonirAuthUser
 from .server import (PyonirASGIRequest,
                      PyonirASGIServer,
                      PyonirUploadedFile,
-                     PyonirASGIStreamingRequest, PyonirException)
+                     PyonirASGIStreamingRequest, PyonirException, route)
 from .services import PyonirService, PyonirMedia, PyonirMediaService, PyonirDatabaseService
-from .plugins import PyonirBasePlugin
+from .plugin import PyonirPlugin
+from .schemas import PyonirSchema, PyonirDTO
 
 try:
     __version__ = version("pyonir")
@@ -15,7 +16,10 @@ except PackageNotFoundError:
     __version__ = "0.0.0+unknown"
 
 __all__ = [
-    "PyonirBasePlugin",
+    "route",
+    "PyonirSchema",
+    "PyonirDTO",
+    "PyonirPlugin",
     "PyonirMedia",
     "PyonirService",
     "PyonirMediaService",

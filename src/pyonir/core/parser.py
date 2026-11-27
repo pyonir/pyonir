@@ -245,7 +245,7 @@ class PyonirFile:
                 app_ctx: "AppCtx" = None,
                 model: object = None,
                 text_string: str = None):
-        from ..services.cache import file_cache
+        from .cache import file_cache
         name, ext = os.path.splitext(os.path.basename(file_path))
         self.app_ctx = app_ctx
         self._blob_keys = []
@@ -333,13 +333,13 @@ class PyonirFile:
         # Post-processing
         self.extend_data()
         self.apply_renderer()
-        # file_cache.add(self)
+        file_cache.add(self)
 
     @classmethod
     def from_cache(cls, file_path: str, app_ctx: "AppCtx" = None,
                 model: object = None,
                 text_string: str = None):
-        from ..services.cache import file_cache
+        from .cache import file_cache
         cache_file = file_cache.read(file_path)
         if cache_file and model:
             cache_file.schema = model
@@ -476,9 +476,12 @@ class PyonirFile:
         if not filter_key in self._filters: self._filters[filter_key] = []
         self._filters[filter_key].append(data_key)
 
-    def to_schema(self, schema: object = None):
+    def to_schema(self, schema: object = None) -> 'PyonirPage':
         """Returns a schema representation of the file data"""
         from ..core.mappers import dto_mapper
+        from ..core.page import PyonirPage
+        if self.is_page and schema is None:
+            schema = PyonirPage
         return dto_mapper(self, schema or self.schema) if (schema or self.schema and self.data) else self.data
 
     def to_named_tuple(self):
@@ -510,9 +513,7 @@ class PyonirFile:
 
     def render_html(self, req) -> str:
         """Renders and html output"""
-        from ..services.page_repository import BasePage
-
-        page: BasePage = self.to_schema(schema=BasePage)
+        page = self.to_schema()
         app_ctx = req.ctx_app
         app_ctx.apply_globals({"prevNext": self.prev_next, "page": page, "request": req})
         self.apply_renderer(req.file_route_renderers)
@@ -1081,7 +1082,7 @@ def parse_directive(value: str, file_ctx: PyonirFile):
 def execute_renderer(file_ctx: PyonirFile, render_key: str, input_value: any, extra_context: dict | None = None):
     app = file_ctx.app
     file_context = file_ctx.__dict__
-    if not app.SSG_IN_PROGRESS and not app.server:
+    if not app.ssg_in_progress and not app.server:
         return input_value
     if isinstance(extra_context, dict):
         file_context.update(extra_context)

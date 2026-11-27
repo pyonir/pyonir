@@ -16,6 +16,9 @@ class PyonirPlugin(PyonirBase[AppCoT]):
         self._plugin_dirpath = Path(inspect.getfile(type(self))).resolve().parent
         # Assumption that module directory is within project account plugin
 
+    def __post_init__(self):
+        """directly after initialization"""
+
     @property
     def pyonir_app(self) -> AppCoT:
         """Return the application owning this service."""

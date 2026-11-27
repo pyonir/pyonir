@@ -83,7 +83,7 @@ class PyonirBase(Generic[AppCoT]):
 
     @property
     def plugin_dirpath(self) -> Path | None:
-        return self._plugin_dirpath if self._is_plugin else None
+        return self._plugin_dirpath
 
     @property
     def name(self) -> str:

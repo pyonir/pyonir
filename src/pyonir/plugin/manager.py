@@ -11,6 +11,7 @@ class PluginState(str, Enum):
     INACTIVE = "inactive"
     STARTING = "starting"
     ACTIVE = "active"
+    FAILED = "failed"
     STOPPING = "stopping"
 
 
@@ -165,11 +166,12 @@ class PyonirPluginManager(Generic[AppCoT]):
                 await self._instances[service_class].startup()
 
 
-            self._state = PluginState.ACTIVE
 
-        except BaseException as be:
-            raise be
+        except BaseException:
+            self._state = PluginState.FAILED
+            raise
             # await self._cleanup()
+        self._state = PluginState.ACTIVE
 
     async def deactivate(self) -> None:
         """Stop all services and release their resources."""

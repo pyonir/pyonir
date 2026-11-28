@@ -325,18 +325,13 @@ class Pyonir(PyonirBase):
 
         options.update(server_options)
         print(f"""
-        /************** ASGI APP SERVER RUNNING on {'DEV' if self.is_dev else 'PROD'} ****************/
-            - App env: {self.version}
+        /************** PYONIR ASGI APP SERVER RUNNING  ****************/
+            - App Server: Granian
+            - python version: {sys.version_info}
+            - App env: {'DEV' if self.is_dev else 'PROD'}-{self.version}
             - App name: {self.name}
             - App domain: {self.domain}
-            - App host: {self.host}
-            - App port: {self.port}
             - App sock: {self.unix_socket_filepath}
-            - App ssl_key: {self.ssl_key_file}
-            - App ssl_cert: {self.ssl_cert_file}
-            - App Server: Granian
-            - NGINX config: {self.nginx_config_filepath}
-            - System Version: {sys.version_info}
         """)
 
         Granian(**options).serve()

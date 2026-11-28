@@ -10,101 +10,241 @@ from pyonir import Pyonir
 from .request import PyonirASGIRequest, PyonirRoute
 from .response import PyonirASGIResponse
 
+import logging
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable
+
+logger = logging.getLogger(__name__)
+
 
 @dataclass
 class PyonirASGIServer:
     app: Pyonir
     routes: list[PyonirRoute] = field(default_factory=list)
     static_routes: list[PyonirRoute] = field(default_factory=list)
-    _route_map: Dict[str, Any] = field(default_factory=dict)
+
+    _route_map: dict[str, Any] = field(default_factory=dict)
+
     _middlewares: list[tuple[Callable, dict[str, Any]]] = field(
         default_factory=list,
         repr=False,
     )
-    _middleware_stack: Any = field(default=None, init=False, repr=False)
+
+    _middleware_stack: Any = field(
+        default=None,
+        init=False,
+        repr=False,
+    )
+
+    # ---------------------------------------------------------
+    # Properties
+    # ---------------------------------------------------------
 
     @property
-    def stack(self): return self.build_middleware_stack()
+    def stack(self):
+        return self.build_middleware_stack()
 
     @property
     def pyonir_app(self) -> Pyonir:
-        """Main pyonir application"""
         return self.app
-
-    def install_routes(self):
-        from .registry import ROUTES, STATIC_ROUTES
-        if STATIC_ROUTES and len(self.static_routes) == 0:
-            self.static_routes.extend(STATIC_ROUTES)
-        if ROUTES and len(self.routes) == 0:
-            self.routes.extend(ROUTES)
-
-        for r in self.static_routes:
-            self._route_map[r.name] = r
-
-    async def __call__(self, scope, receive, send):
-        from ..core.context import _current_app
-        _current_app.set(self.app)
-        await self.stack(scope, receive, send)
 
     @property
     def route_map(self):
         return self._route_map
 
-    async def _handle_request(self, scope, receive, send):
+    # ---------------------------------------------------------
+    # ASGI entry point
+    # ---------------------------------------------------------
 
-        if scope["type"] != "http":
-            return await self.handle_non_http(scope, receive, send)
+    async def __call__(self, scope, receive, send):
+        """Dispatch incoming ASGI connections."""
 
-        pyonir_request = PyonirASGIRequest(app=self.app, scope=scope)
+        from ..core.context import _current_app
+
+        token = _current_app.set(self.app)
+
         try:
+            scope_type = scope["type"]
 
-            await pyonir_request.receive_payload(receive=receive)
-            await pyonir_request.resolve_route()
+            if scope_type == "lifespan":
+                await self._handle_lifespan(scope, receive, send)
+
+            elif scope_type in ("http", "websocket"):
+                await self.stack(scope, receive, send)
+
+            else:
+                raise NotImplementedError(
+                    f"Unsupported ASGI scope: {scope_type}"
+                )
+
+        finally:
+            _current_app.reset(token)
+
+    # ---------------------------------------------------------
+    # Lifespan handler
+    # ---------------------------------------------------------
+
+    async def _handle_lifespan(self, scope, receive, send):
+        """Manage application startup and shutdown."""
+
+        while True:
+            message = await receive()
+            message_type = message["type"]
+
+            if message_type == "lifespan.startup":
+                try:
+                    await self.app.startup()
+
+                except Exception as exc:
+                    logger.exception("Pyonir application startup failed")
+
+                    await send({
+                        "type": "lifespan.startup.failed",
+                        "message": f"{type(exc).__name__}: {exc}",
+                    })
+                    return
+
+                await send({
+                    "type": "lifespan.startup.complete",
+                })
+
+            elif message_type == "lifespan.shutdown":
+                try:
+                    await self.app.shutdown()
+
+                except Exception as exc:
+                    logger.exception("Pyonir application shutdown failed")
+
+                    await send({
+                        "type": "lifespan.shutdown.failed",
+                        "message": f"{type(exc).__name__}: {exc}",
+                    })
+                    return
+
+                await send({
+                    "type": "lifespan.shutdown.complete",
+                })
+                return
+
+            else:
+                raise RuntimeError(
+                    f"Unexpected lifespan message: {message_type}"
+                )
+
+    # ---------------------------------------------------------
+    # Request dispatcher
+    # ---------------------------------------------------------
+
+    async def _handle_request(self, scope, receive, send):
+        """Dispatch connections after middleware execution."""
+
+        scope_type = scope["type"]
+
+        if scope_type == "http":
+            await self._handle_http(scope, receive, send)
+
+        elif scope_type == "websocket":
+            await self._handle_websocket(scope, receive, send)
+
+        else:
+            raise NotImplementedError(
+                f"Unsupported request scope: {scope_type}"
+            )
+
+    # ---------------------------------------------------------
+    # HTTP handler
+    # ---------------------------------------------------------
+
+    async def _handle_http(self, scope, receive, send):
+        """Process HTTP requests and return responses."""
+
+        request = PyonirASGIRequest(
+            app=self.app,
+            scope=scope,
+        )
+
+        try:
+            await request.receive_payload(receive=receive)
+            await request.resolve_route()
 
         except PyonirException as exc:
-            pyonir_request.route_handler_res = exc.to_response(pyonir_request)
+            request.route_handler_res = exc.to_response(request)
 
-        except Exception as e:
-            raise e
+        await self.send_response(
+            send,
+            request.route_handler_res,
+            receive,
+        )
 
-        await self.send_response(send, pyonir_request.route_handler_res, receive)
+    # ---------------------------------------------------------
+    # WebSocket handler
+    # ---------------------------------------------------------
 
     async def _handle_websocket(self, scope, receive, send):
+        """Process WebSocket connections."""
+
         message = await receive()
-        pyonir_request = PyonirASGIRequest(app=self.app, scope=scope)
-        if message["type"] != "websocket.connect":
+
+        if message["type"] == "websocket.disconnect":
             return
 
-        route: PyonirRoute = pyonir_request.route_handler
+        if message["type"] != "websocket.connect":
+            raise RuntimeError(
+                f"Unexpected WebSocket message: {message['type']}"
+            )
+
+        request = PyonirASGIRequest(
+            app=self.app,
+            scope=scope,
+        )
+
+        route: PyonirRoute = request.route_handler
 
         if route is None:
             await send({
                 "type": "websocket.close",
-                "code": 1000,
+                "code": 1008,
             })
             return
 
         try:
-            await route.resolve_websocket(scope, receive, send, pyonir_request)
+            await route.resolve_websocket(
+                scope,
+                receive,
+                send,
+                request,
+            )
 
         except Exception:
-            await send({
-                "type": "websocket.close",
-                "code": 1011,
-            })
+            logger.exception("WebSocket handler failed")
             raise
 
-    def add_middleware(self, middleware_class: Callable, **kwargs):
-        """Middleware executed on every request"""
+    # ---------------------------------------------------------
+    # Middleware
+    # ---------------------------------------------------------
+
+    def add_middleware(
+        self,
+        middleware_class: Callable,
+        **kwargs,
+    ):
+        """Register request middleware."""
+
         if self._middleware_stack is not None:
             raise RuntimeError(
                 "Cannot add middleware after the middleware stack is built."
             )
 
-        self._middlewares.append((middleware_class, kwargs))
+        self._middlewares.append(
+            (middleware_class, kwargs)
+        )
+
         return self
 
     def build_middleware_stack(self):
+        """Build and cache the middleware stack."""
+
         if self._middleware_stack is None:
             handler = self._handle_request
 
@@ -115,66 +255,91 @@ class PyonirASGIServer:
 
         return self._middleware_stack
 
-    async def handle_non_http(self, scope, receive, send):
-        scope_type = scope["type"]
+    # ---------------------------------------------------------
+    # Route registration
+    # ---------------------------------------------------------
 
-        if scope_type == "lifespan":
-            while True:
-                message = await receive()
+    def install_routes(self):
+        from .registry import ROUTES, STATIC_ROUTES
 
-                if message["type"] == "lifespan.startup":
-                    await self.pyonir_app.startup()
-                    await send({
-                        "type": "lifespan.startup.complete",
-                    })
+        if STATIC_ROUTES and not self.static_routes:
+            self.static_routes.extend(STATIC_ROUTES)
 
-                elif message["type"] == "lifespan.shutdown":
-                    await self.pyonir_app.shutdown()
-                    await send({
-                        "type": "lifespan.shutdown.complete",
-                    })
-                    return
+        if ROUTES and not self.routes:
+            self.routes.extend(ROUTES)
 
-        elif scope_type == "websocket":
-            await self._handle_websocket(scope, receive, send)
-
-        else:
-            raise NotImplementedError(
-                f"Unsupported ASGI scope: {scope_type}"
-            )
+        for route in (*self.static_routes, *self.routes):
+            if route.name is not None:
+                self._route_map[route.name] = route
 
     @staticmethod
-    def add_static_route(slug: str, directory: Path | str, name: str = None, security: dict | None = None):
+    def add_static_route(
+        slug: str,
+        directory: Path | str,
+        name: str | None = None,
+        security: dict | None = None,
+    ):
         from ..server.registry import STATIC_ROUTES
-        _route = "/" + slug.strip("/")
+
+        endpoint = "/" + slug.strip("/")
         path = Path(directory).expanduser().resolve()
 
         if not path.is_dir():
             raise NotADirectoryError(path)
-        name = name or path.name
-        STATIC_ROUTES.append(PyonirRoute(name=name, is_static=True, endpoint=_route, path=path, security=security))
 
-    def add_route(self, handler: Callable, path: str, methods: list[str]|None = None, security: list[Callable] = None, **kwargs):
-        name = kwargs.get('name')
-        pr = PyonirRoute(
+        STATIC_ROUTES.append(
+            PyonirRoute(
+                name=name or path.name,
+                is_static=True,
+                endpoint=endpoint,
                 path=path,
-                name=name,
-                handler=handler,
-                methods=[m.upper() for m in methods or ["get"]],
                 security=security,
-                is_registered=True,
-                kwargs=kwargs
             )
-        self.routes.append(pr)
-        self._route_map[name] = pr
+        )
+
+    def add_route(
+        self,
+        handler: Callable,
+        path: str,
+        methods: list[str] | None = None,
+        security: list[Callable] | None = None,
+        **kwargs,
+    ):
+        name = kwargs.get("name")
+
+        route = PyonirRoute(
+            path=path,
+            name=name,
+            handler=handler,
+            methods=[m.upper() for m in methods or ["GET"]],
+            security=security,
+            is_registered=True,
+            kwargs=kwargs,
+        )
+
+        self.routes.append(route)
+
+        if name is not None:
+            self._route_map[name] = route
+
+    # ---------------------------------------------------------
+    # Response handler
+    # ---------------------------------------------------------
 
     @staticmethod
-    async def send_response(send: Callable, response: PyonirASGIResponse, receive: Callable):
-        # Delegate Starlette responses to their native ASGI implementation.
+    async def send_response(
+        send: Callable,
+        response: PyonirASGIResponse,
+        receive: Callable,
+    ):
+        """Send an ASGI-compatible HTTP response."""
+
         from starlette.responses import Response as StarletteResponse
 
-        if isinstance(response.content, StarletteResponse):
-            content = response.content
+        content = response.content
+
+        # Delegate native Starlette responses.
+        if isinstance(content, StarletteResponse):
             await content(
                 response.request.scope,
                 receive,
@@ -182,37 +347,38 @@ class PyonirASGIServer:
             )
             return
 
-        content = response.content
-
         if content is None:
             body = b""
+
         elif isinstance(content, bytes):
             body = content
+
         elif isinstance(content, str):
             body = content.encode("utf-8")
+
         else:
             raise TypeError(
-            f"Unsupported response content: {type(content)!r}"
+                f"Unsupported response content: {type(content)!r}"
             )
 
-        # body = response.content.encode("utf-8")
-        method = response.request.method
-        headers = dict(response.headers or {})
-
-        encoded_headers = [
-            (key.lower().encode("latin-1"), value.encode("latin-1"))
-            for key, value in headers.items()
+        headers = [
+            (
+                key.lower().encode("latin-1"),
+                value.encode("latin-1"),
+            )
+            for key, value in (response.headers or {}).items()
         ]
 
         await send({
             "type": "http.response.start",
             "status": response.status,
-            "headers": encoded_headers,
+            "headers": headers,
         })
 
-        # HEAD returns the same headers as GET but no response body.
         await send({
             "type": "http.response.body",
-            "body": b"" if method == "HEAD" else body,
+            "body": (
+                b"" if response.request.method == "HEAD" else body
+            ),
             "more_body": False,
         })

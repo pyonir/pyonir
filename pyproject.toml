@@ -1,4 +1,3 @@
-
 [build-system]
 requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
@@ -8,16 +7,15 @@ name = "pyonir"
 version = "0.2.5"
 description = "A Python library for building web applications"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.11"
 license = "BSD-3-Clause"
-
 authors = [
     { name = "Derry Spann", email = "pyonir@derryspann.com" }
 ]
-
 dependencies = [
     "aiofiles",
     "argon2-cffi",
+    "cryptography",
     "jinja2",
     "mistletoe",
     "pillow",
@@ -28,47 +26,31 @@ dependencies = [
     "sortedcontainers",
     "sqlmodel",
     "starlette",
-    "starlette_session",
-    "starlette_wtf",
     "granian",
     "webassets",
-]
-
-[project.optional-dependencies]
-dev = [
-    "build",
-    "pytest",
-    "pytest-asyncio",
-    "ruff",
-    "twine",
+    "csscompressor",
+    "rjsmin",
 ]
 
 [project.urls]
 Homepage = "https://pyonir.dev"
 
 [project.scripts]
-pyonir = "pyonir.cli:pyonir_setup"
+pyonir = "pyonir:cli.pyonir_setup"
 
-[tool.setuptools]
-package-dir = {"" = "src"}
-include-package-data = true
+[project.optional-dependencies]
+dev = ["build", "pytest", "pytest-asyncio", "ruff", "twine"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["pyonir*"]
-namespaces = false
 
 [tool.setuptools.package-data]
-pyonir = [
-    "py.typed",
-    "templating/jinja/templates/**/*",
-]
+pyonir = ["py.typed", "templating/jinja/templates/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 
 [tool.ruff]
-target-version = "py39"
-line-length = 88
-src = ["src"]
+target-version = "py311"

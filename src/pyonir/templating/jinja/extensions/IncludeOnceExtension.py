@@ -2,8 +2,7 @@ from jinja2 import nodes
 from jinja2.ext import Extension
 
 import csscompressor
-from css_html_js_minify import js_minify
-
+from rjsmin import jsmin as jsminify
 
 class IncludeOnceExtension(Extension):
     tags = {"include_once", "render_compressed"}

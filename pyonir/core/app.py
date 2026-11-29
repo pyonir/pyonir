@@ -63,7 +63,6 @@ class Pyonir(PyonirBase):
         self._name = name or self._app_dirpath.name # directory name of application
         self._resolvers = {}
         self._renderers = {}
-        self._static_paths = set()
         self._endpoint = ''
         self.ssg_in_progress = False
 
@@ -160,22 +159,6 @@ class Pyonir(PyonirBase):
         """Parent directory location for applications"""
         return os.path.dirname(self.app_dirpath)
 
-    # @property
-    # def frontend_assets_dirpath(self) -> Path:
-    #     """Directory location for template related assets"""
-    #     # theme_assets_dirpath = self.themes.active_theme.static_dirpath if self.themes and self.themes.active_theme else None
-    #     return Path(self.frontend_dirpath, self.frontend_assets_dirname)
-
-    @property
-    def static_paths(self) -> set:
-        """Set of all static file paths to be served by the application"""
-        paths = {
-            (self.public_assets_route, self.public_assets_dirpath),
-            (self.frontend_assets_route, self.frontend_assets_dirpath),
-            # (self.uploads_route, self.uploads_dirpath)
-        }
-        return paths.union(self._static_paths) if self._static_paths else paths
-
     @property
     def request_paths(self) -> AppRequestPaths:
         """Request will search for files in the assigned directories under the qualifying endpoint"""
@@ -222,7 +205,7 @@ class Pyonir(PyonirBase):
     # RUNNERS
     def generate_static_website(self, exclude_routes: tuple = None):
         """Generates Static website"""
-        import time
+        import time, asyncio
         from ..utils import create_file, copy_assets, PrntColrs
         from ..server import PyonirASGIRequest
         from ..core.parser import PyonirFile
@@ -234,10 +217,9 @@ class Pyonir(PyonirBase):
         set_current_app(self)
         try:
             self.apply_globals({"status": 200})
-            # self.services.activate()
-            self.plugin_manager.activate_plugins()
+            asyncio.run(self.plugin_manager.activate())
 
-            all_apps = [plgn for plgn, is_active in self.plugin_manager.activated_plugins if is_active and getattr(plgn, 'endpoint')]
+            all_apps: list[PyonirBase] = [plgn for plgn in self.plugin_manager.activated_plugins if getattr(plgn, 'endpoint', None)]
             all_apps.append(self)
             sitemap_urls = []
             sitemap_path = os.path.join(self.ssg_dirpath, 'sitemap.xml')
@@ -251,9 +233,9 @@ class Pyonir(PyonirBase):
                 print(f"{PrntColrs.OKBLUE}Copy {app.name} theme static css, js files into ssg directory")
                 app_wildcard = app.virtual_routes_file.data.pop('*', {})
                 app_wildcard.update(wildcard)
-                if hasattr(app, 'static_paths'):
-                    for static_url, static_path in app.static_paths:
-                        copy_assets(static_path, os.path.join(self.ssg_dirpath, os.path.join(self.ssg_dirpath, static_url[1:])), ignore=exclude_routes)
+
+                if app.public_assets_dirpath.exists():
+                    copy_assets(str(app.public_assets_dirpath), str(self.ssg_dirpath / app.public_assets_route[1:]), ignore=exclude_routes)
 
                 print(f"{PrntColrs.OKCYAN}Generating {app.name} Static Pages")
                 start_time = time.perf_counter()

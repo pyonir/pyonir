@@ -237,6 +237,7 @@ class PyonirMediaService(PyonirPlugin[AppCoT]):
 
         self._default_upload_options = PyonirMediaUploadOptions(directory=self._storage_dirpath)
         pyonir_app.server.add_static_route('/uploads', self._storage_dirpath, name=f"pyonir_media.{self.default_media_dirname}")
+        pyonir_app.server.add_static_route(pyonir_app.public_assets_route, pyonir_app.public_assets_dirpath, 'pyonir.public')
 
     @property
     def storage_dirpath(self) -> Path:

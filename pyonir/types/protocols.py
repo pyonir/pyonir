@@ -4,6 +4,111 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, ClassVar, Protocol, runtime_checkable
 
+from typing import Any, Callable, Protocol, runtime_checkable
+
+from asgiref.typing import (
+    ASGI3Application,
+    ASGIReceiveCallable,
+    ASGISendCallable,
+    Scope,
+    HTTPRequestEvent,
+)
+
+
+@runtime_checkable
+class PyonirASGIServerProtocol(Protocol):
+    """Structural interface for the Pyonir ASGI server."""
+
+    # Fields
+    _middleware_stack: ASGI3Application | None
+    _middlewares: list[Any]
+    _route_map: dict[str, Any]
+
+    app: Any
+    routes: list[Any]
+    static_routes: list[Any]
+
+    # Properties
+    @property
+    def stack(self) -> ASGI3Application: ...
+
+    @property
+    def pyonir_app(self) -> Any: ...
+
+    @property
+    def route_map(self) -> dict[str, Any]: ...
+
+    # ASGI lifecycle
+    async def __call__(
+        self,
+        scope: Scope,
+        receive: ASGIReceiveCallable,
+        send: ASGISendCallable,
+    ) -> None: ...
+
+    async def _handle_lifespan(
+        self,
+        scope: Scope,
+        receive: ASGIReceiveCallable,
+        send: ASGISendCallable,
+    ) -> None: ...
+
+    async def _handle_request(
+        self,
+        scope: Scope,
+        receive: ASGIReceiveCallable,
+        send: ASGISendCallable,
+    ) -> None: ...
+
+    async def _handle_http(
+        self,
+        scope: Scope,
+        receive: ASGIReceiveCallable,
+        send: ASGISendCallable,
+    ) -> None: ...
+
+    async def _handle_websocket(
+        self,
+        scope: Scope,
+        receive: ASGIReceiveCallable,
+        send: ASGISendCallable,
+    ) -> None: ...
+
+    # Middleware
+    def add_middleware(
+        self,
+        middleware: Callable[..., ASGI3Application],
+        *args: Any,
+        **kwargs: Any,
+    ) -> None: ...
+
+    def build_middleware_stack(
+        self,
+    ) -> ASGI3Application: ...
+
+    # Routing
+    def install_routes(self) -> None: ...
+
+    def add_static_route(
+        self,
+        slug: str,
+        directory: Path | str,
+        name: str | None = None,
+        security: dict | None = None,
+    ) -> None: ...
+
+    def add_route(
+        self,
+        *args: Any,
+        **kwargs: Any,
+    ) -> None: ...
+
+    # Response
+    async def send_response(
+        self,
+        *args: Any,
+        **kwargs: Any,
+    ) -> None: ...
 
 @runtime_checkable
 class PyonirProtocol(Protocol):
@@ -52,7 +157,7 @@ class PyonirProtocol(Protocol):
     themes: Any | None  # PyonirThemes | None
     plugin_manager: Any  # PyonirPluginManager
     template_environment: Any  # PyonirTemplateEnvironment
-    server: Any  # PyonirASGIServer
+    server: PyonirASGIServerProtocol  # PyonirASGIServer
     media_services: Any  # PyonirMediaService
     data_services: Any  # PyonirDatabaseService
     auth_services: Any  # PyonirAuthService
@@ -241,3 +346,4 @@ class PyonirProtocol(Protocol):
         self,
         exclude_routes: tuple[str, ...] | None = None,
     ) -> dict[str, Any]: ...
+

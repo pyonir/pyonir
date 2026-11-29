@@ -3,12 +3,12 @@ import os
 
 from jinja2 import Environment
 
-# from pyonir import Pyonir
+from ..types.protocols import PyonirProtocol
 
 
 class PyonirTemplateEnvironment(Environment):
 
-    def __init__(self, app: Pyonir):
+    def __init__(self, app: PyonirProtocol):
         if not os.path.exists(app.frontend_dirpath) and app.use_themes:
             raise ValueError(f"Frontend directory {app.frontend_dirpath} does not exist. Please ensure the frontend directory is set up correctly.")
         from jinja2 import FileSystemLoader, ChoiceLoader
@@ -29,6 +29,8 @@ class PyonirTemplateEnvironment(Environment):
         app_filters = import_package_modules(app.template_filters_dirpath)
         app_filters = {**sys_filters, **app_filters}
         self.filters.update(**app_filters)
+        # app.server.add_static_route(app.public_assets_route, app.public_assets_dirpath, 'pyonir-public')
+
 
     @property
     def context(self):

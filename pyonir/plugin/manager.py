@@ -1,5 +1,5 @@
 from enum import Enum
-from typing import TypeVar, Any, Generic, Tuple, Type, cast
+from typing import TypeVar, Any, Generic, Tuple, Type, cast, overload
 
 from ..core.logging import configure_logging
 from .base import PyonirPlugin
@@ -165,12 +165,9 @@ class PyonirPluginManager(Generic[AppCoT]):
                     self._instances[service_class] = service_class(self._pyonir_app)
                 await self._instances[service_class].startup()
 
-
-
         except BaseException:
             self._state = PluginState.FAILED
             raise
-            # await self._cleanup()
         self._state = PluginState.ACTIVE
 
     async def deactivate(self) -> None:

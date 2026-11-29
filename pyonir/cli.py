@@ -4,7 +4,7 @@ import os, sys
 import shutil
 
 from .utils import copy_assets, PrntColrs, create_file
-from pyonir import PYONIR_SETUPS_DIRPATH, PYONIR_DOCS_DIRPATH
+from core.app import PYONIR_SETUPS_DIRPATH, PYONIR_DOCS_DIRPATH
 
 backend_dirpath = os.path.join(PYONIR_SETUPS_DIRPATH, 'backend')
 contents_dirpath = os.path.join(PYONIR_SETUPS_DIRPATH, 'contents')

@@ -539,7 +539,7 @@ class PyonirFile:
         ctx_app = page_request.ctx_app
         slug = self.data.get("slug")
 
-        path_to_static_api = ctx_static_path / ctx_app.API_DIRNAME / slug / "index.json"
+        path_to_static_api = ctx_static_path / ctx_app.api_dirname / slug / "index.json"
         path_to_static_html = ctx_static_path  / slug / "index.html"
 
         # -- Render Content --

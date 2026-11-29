@@ -69,8 +69,8 @@ class PyonirBase(Generic[AppCoT]):
     data_dirname: str = "data_stores"
     uploads_thumbnail_dirname: str = "thumbnails"
     uploads_dirname: str = "uploads"
-    public_assets_dirname: str = "public"
-    frontend_assets_dirname: str = "static"
+    public_assets_dirname: str = "public" # css, js compiled sources
+    frontend_assets_dirname: str = "assets" # css, js source files
     api_dirname: str = "api"
     pages_dirname: str = "pages"
     logs_dirname: str = "logs"
@@ -103,11 +103,8 @@ class PyonirBase(Generic[AppCoT]):
                 self.ssg_dirpath, self.datastore_dirpath)
 
     @property
-    def frontend_assets_route(self) -> str:
-        return f'/{self.frontend_assets_dirpath.name}'
-
-    @property
     def public_assets_route(self) -> str:
+        """Serves compiled css, javascript assets"""
         return f'/{self.public_assets_dirpath.name}'
 
     @property
@@ -132,7 +129,6 @@ class PyonirBase(Generic[AppCoT]):
         from ..core.parser import PyonirFile
         self._virtual_file = PyonirFile(path, app_ctx=self.app_ctx)
         return self._virtual_file if self._virtual_file.file_exists else None
-
 
     @property
     def datastore_dirpath(self) -> Path:

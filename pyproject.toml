@@ -22,6 +22,7 @@ dependencies = [
     "PyJWT",
     "pymediainfo",
     "pytz",
+    "python-multipart",
     "requests",
     "sortedcontainers",
     "sqlmodel",
@@ -42,8 +43,8 @@ pyonir = "pyonir:cli.pyonir_setup"
 dev = ["build", "pytest", "pytest-asyncio", "ruff", "twine"]
 
 [tool.setuptools.packages.find]
-where = ["src"]
-include = ["pyonir*"]
+where = ["."]
+include = ["pyonir", "pyonir.*"]
 
 [tool.setuptools.package-data]
 pyonir = ["py.typed", "templating/jinja/templates/**/*"]

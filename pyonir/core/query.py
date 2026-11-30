@@ -303,8 +303,7 @@ class CollectionQuery:
     @staticmethod
     def prev_next(input_file: 'PyonirFile'):
         """Returns the previous and next files relative to the input file"""
-        from pyonir.core.mapper import dict_to_class
-        from pyonir.core.database import query_fs
+        from ..utils import dict_to_class
         prv = None
         nxt = None
         _collection: Generator[PyonirFile] = query_fs(input_file.file_dirpath)

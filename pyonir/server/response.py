@@ -111,6 +111,12 @@ class PyonirASGIResponse:
             self.request.ctx_app.apply_globals({"status": self.status, "prevNext": route_file.prev_next})
             route_file.apply_renderer(self.request.file_route_renderers)
 
+
+        if self.content_type == ResponseContentType.SSE:
+            from starlette.responses import StreamingResponse
+            self.content = StreamingResponse(content=self.content, media_type=str(self.content_type))
+            return
+
         if self.content_type == ResponseContentType.HTML:
             if self.status == ResponseStatus.NOT_FOUND:
                 route_file.data = {

@@ -524,7 +524,10 @@ def lookup_fk(value: str, app_ctx: AppCtx | None = None):
         lfr = LookupFileReference.from_ref(value=value, app_ctx=app_ctx)
         ...
     if is_json:
-        value = json.loads(value)
+        try:
+            return json.loads(value)
+        except Exception:
+            pass
     return value
 
 def dto_mapper(input_value: Union[Any, PyonirFile], cls: Union['BaseSchema', UnwrappedType, type], is_fk: bool = False) -> object:

@@ -46,6 +46,8 @@ class Pyonir(PyonirBase):
         from ..templating.environment import PyonirTemplateEnvironment
         from ..server import PyonirASGIServer
         from ..services import PyonirAuthService, PyonirDatabaseService, PyonirMediaService
+        from ..core.context import set_current_app
+        set_current_app(self)
 
 
         PyonirFile._routes_dirname = self.pages_dirname
@@ -129,6 +131,10 @@ class Pyonir(PyonirBase):
     @property
     def activated_plugins(self) -> frozenset[PyonirPlugin]:
         return frozenset(self.plugin_manager.activated_plugins)
+
+    @property
+    def use_themes(self) -> bool:
+        return False
 
     # FILES
     @property

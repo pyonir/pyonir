@@ -60,9 +60,9 @@ class PyonirASGIServer:
     async def __call__(self, scope, receive, send):
         """Dispatch incoming ASGI connections."""
 
-        from ..core.context import _current_app
-
-        token = _current_app.set(self.app)
+        # from ..core.context import _current_app
+        #
+        # token = _current_app.set(self.app)
 
         try:
             scope_type = scope["type"]
@@ -79,7 +79,8 @@ class PyonirASGIServer:
                 )
 
         finally:
-            _current_app.reset(token)
+            pass
+            # _current_app.reset(token)
 
     # ---------------------------------------------------------
     # Lifespan handler

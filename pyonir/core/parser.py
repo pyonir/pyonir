@@ -332,7 +332,7 @@ class PyonirFile:
         self.deserializer()
         # Post-processing
         self.extend_data()
-        self.apply_renderer()
+        # self.apply_renderer()
         file_cache.add(self)
 
     @classmethod
@@ -467,7 +467,7 @@ class PyonirFile:
     def prev_next(self):
         from pyonir.core.query import CollectionQuery
 
-        if self.file_dirname != "pages" or self.is_home:
+        if self.is_page or self.is_home or self.is_virtual_catchall_route:
             return None
         return CollectionQuery.prev_next(self)
 
@@ -740,97 +740,29 @@ def serializer(json_map: dict, namespace: list = [], inline_mode: bool = False, 
         [lines.append(f"{mlk}\n{mlv}") for mlk, mlv in multi_line_keys]
     return "\n".join(lines)
 
-# def resolve_filepath_ref(filepath: str, file_name: str, app_ctx):
-#     from utils import get_attr, import_module
-#     from core.query import CollectionQuery, Graphiti, QueryOptions
-#     from services.media_repository import PyonirMedia
-#     # Ref parameters with model will return a generic model to represent the data value
-#     model = None
-#     filepath, query_params, attr_path = extract_parameters(filepath)
-#     as_dir = os.path.isdir(filepath)
-#     generic_model_properties = query_params.get('model')
-#     graphiti_model_properties = query_params.get(Graphiti.QUERY_KEY)
+# def normalize_lookup_path(value_path: str, file_ctx: PyonirFile = None):
+#     """Replace Lookup prefix with actual root path value"""
+#     # from utils import parse_url_params, extract_parameters
 #
-#     if not os.path.exists(filepath):
-#         print(f"File path {filepath} can not be imported.")
-#         return None
-#     if generic_model_properties in ('PyonirMedia',):
-#         model = PyonirMedia
+#     def find_prefix(path: str, prefixes: tuple[str, ...] = None):
+#         prefixes = prefixes or (LOOKUP_DIR_PREFIX, LOOKUP_DATA_PREFIX, LOOKUP_CALLER_PREFIX)
+#         prefix = min(
+#             (p for p in prefixes if p in path),
+#             key=path.find,
+#             default=None
+#         )
 #
-#     if not model and generic_model_properties:
-#         if '.' in generic_model_properties and not graphiti_model_properties:
-#             pkg, mod = os.path.splitext(generic_model_properties)
-#             mod = mod[1:]
-#             model = import_module(pkg, callable_name=mod)
-#         else:
-#             model = Graphiti(generic_model_properties, app_ctx=app_ctx)
-#     if not model and graphiti_model_properties:
-#         model = Graphiti(graphiti_model_properties, app_ctx=app_ctx)
+#         if prefix is None:
+#             return None, path
 #
-#     if as_dir:
+#         return prefix, path.replace(prefix+'/', "", 1)
 #
-#         include_extensions = tuple(filter(None, query_params.get('include_extensions', 'md').split('|')))
-#         include_names = tuple(filter(None, query_params.get('include_names', '').split('|')))
-#         return_all_files = query_params.get('limit','') == '*'
-#         query_options = QueryOptions(extensions=include_extensions,
-#                                      include_names=include_names,
-#                                      exclude_names=(file_name, 'index.md'),
-#                                      force_all=return_all_files
-#                                      )
-#         collection = CollectionQuery(filepath,
-#                                      app_ctx=app_ctx,
-#                                      model=model,
-#                                      query_filter=query_options)
-#         _data = collection.set_params(query_params).paginated_collection()
-#     else:
-#         if not attr_path: attr_path = 'data'
-#         _data = PyonirFile(filepath, app_ctx=app_ctx, model=model)
-#         if model: _data = _data.to_schema()
-#     res = get_attr(_data, attr_path) or _data
-#     return res
-
-def normalize_lookup_path(value_path: str, file_ctx: PyonirFile = None):
-    """Replace Lookup prefix with actual root path value"""
-    # from utils import parse_url_params, extract_parameters
-
-    def find_prefix(path: str, prefixes: tuple[str, ...] = None):
-        prefixes = prefixes or (LOOKUP_DIR_PREFIX, LOOKUP_DATA_PREFIX, LOOKUP_CALLER_PREFIX)
-        prefix = min(
-            (p for p in prefixes if p in path),
-            key=path.find,
-            default=None
-        )
-
-        if prefix is None:
-            return None, path
-
-        return prefix, path.replace(prefix+'/', "", 1)
-
-    if value_path.startswith((LOOKUP_DIR_PREFIX, LOOKUP_DATA_PREFIX, LOOKUP_CALLER_PREFIX)):
-        prefix, vp = find_prefix(value_path)
-
-        return f"{str(Path(file_ctx.file_contents_dirpath) / vp)}", prefix
-
-    return value_path, None
-
-
-# def process_lookups(value_str: str, file_ctx: PyonirFile = None, lookup_retry: bool = False) -> str | dict | list:
-#     """Process $dir and $data lookups in the value string"""
-#     app_ctx: list = file_ctx.app_ctx
-#     file_name: str = file_ctx.file_name + file_ctx.file_ext
+#     if value_path.startswith((LOOKUP_DIR_PREFIX, LOOKUP_DATA_PREFIX, LOOKUP_CALLER_PREFIX)):
+#         prefix, vp = find_prefix(value_path)
 #
-#     value_str, lookup_prefix = normalize_lookup_path(value_str, file_ctx)
-#     has_template = "{" in value_str
+#         return f"{str(Path(file_ctx.file_contents_dirpath) / vp)}", prefix
 #
-#     if has_template:
-#         ctx = {"lookup_prefix": lookup_prefix, "namespace": (VNS[0] if len(VNS) else None)}
-#         value_str = execute_renderer(file_ctx, "pyformat", value_str, extra_context=ctx).lstrip('$')
-#
-#     if lookup_retry or lookup_prefix:
-#         resf = resolve_filepath_ref(value_str, file_name, app_ctx)
-#         return resf
-#
-#     return value_str
+#     return value_path, None
 
 def deserialize_line(line_value: str, container_type: Any = None, file_ctx: PyonirFile = None) -> Any:
     """Deserialize string value to appropriate object type"""

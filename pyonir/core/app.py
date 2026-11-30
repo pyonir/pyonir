@@ -216,7 +216,6 @@ class Pyonir(PyonirBase):
         count = 0
         set_current_app(self)
         try:
-            self.apply_globals({"status": 200})
             asyncio.run(self.plugin_manager.activate())
 
             all_apps: list[PyonirBase] = [plgn for plgn in self.plugin_manager.activated_plugins if getattr(plgn, 'endpoint', None)]
@@ -226,6 +225,7 @@ class Pyonir(PyonirBase):
             sitemap_template = '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{xml_urls}</urlset>'
             query_options = QueryOptions(exclude_dirs=exclude_routes)
             ssg_req = PyonirASGIRequest(self)
+            self.apply_globals({"status": 200})
             wildcard = self.virtual_routes_file.data.pop('*', {})
             ssg_req.process_file_annotations(wildcard)
 

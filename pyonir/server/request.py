@@ -331,14 +331,16 @@ class PyonirASGIRequest(Generic[AppT]):
         form_redirect = self.params.get('redirect_to', self.params.get('next'))
         return self.headers.get('location') is not None or form_redirect
 
-    def allowed_request_method(self, method: str | None = None) -> bool:
+    def allowed_request_method(self, as_404: bool = None) -> bool:
         if self.is_sse: return True
-        _method = method or self.method
+        _method = self.method
         _route_handler = self.route_handler
         _fs_route = self.file_route
         handler_allowed = _route_handler and _route_handler.allows_request(_method)
         fs_allowed = (not handler_allowed and _method == 'GET' and
                       _fs_route and not _fs_route.is_virtual_catchall_route)
+        if as_404:
+            return not handler_allowed and not fs_allowed
         return handler_allowed or fs_allowed
 
     def redirect_url(self):
@@ -551,7 +553,8 @@ class PyonirASGIRequest(Generic[AppT]):
     async def resolve_route(self):
         """Returns route method for request path"""
 
-        if not self.allowed_request_method():
+        is_404 = self.allowed_request_method(as_404=True)
+        if not is_404 and not self.allowed_request_method():
             self.route_handler_res = PyonirASGIResponse.method_not_allowed(self)
             return
 
@@ -624,10 +627,7 @@ class PyonirASGIRequest(Generic[AppT]):
 
             for candidate in (category_index, single_page, generated_page):
                 if candidate.is_file():
-                    route_file = PyonirFile(
-                        candidate,
-                        app_ctx=self.ctx_app.app_ctx,
-                    )
+                    route_file = PyonirFile(candidate, app_ctx=self.ctx_app.app_ctx)
                     self.process_file_annotations(route_file.data)
                     break
 

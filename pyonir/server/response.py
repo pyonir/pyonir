@@ -103,22 +103,13 @@ class PyonirASGIResponse:
         self.request.ctx_app.apply_globals({"request": self.request, "status": self.status})
 
         if route_file:
-            self.request.ctx_app.apply_globals({"prevNext": route_file.prev_next})
-            route_file.apply_renderer(self.request.file_route_renderers)
-
             if self.request.file_route_requires:
                 is_valid = any(route_file.data.get(k) for k in self.request.file_route_requires)
                 if not is_valid:
                     self.status = ResponseStatus.NOT_FOUND
-            self.request.ctx_app.apply_globals({"status": self.status})
 
-        if self.content_type == ResponseContentType.SSE:
-            from starlette.responses import StreamingResponse
-            self.content = StreamingResponse(content=self.content, media_type=str(self.content_type))
-            return
-
-        if self.content_type == ResponseContentType.OCTET_STREAM:
-            return
+            self.request.ctx_app.apply_globals({"status": self.status, "prevNext": route_file.prev_next})
+            route_file.apply_renderer(self.request.file_route_renderers)
 
         if self.content_type == ResponseContentType.HTML:
             if self.status == ResponseStatus.NOT_FOUND:
@@ -186,11 +177,12 @@ class PyonirASGIResponse:
 
     @classmethod
     def method_not_allowed(cls, request: PyonirASGIRequest) -> 'PyonirASGIResponse':
+        ct = ResponseContentType.TEXT if request.is_api else ResponseContentType.HTML
         return cls(
             request=request,
             status=ResponseStatus.METHOD_NOT_ALLOWED,
             content=ResponseStatus.METHOD_NOT_ALLOWED.description.format(method=request.method),
-            content_type=ResponseContentType.TEXT
+            content_type=ct
         )
 
     @classmethod
@@ -204,11 +196,12 @@ class PyonirASGIResponse:
 
     @classmethod
     def not_found(cls, request: PyonirASGIRequest) -> 'PyonirASGIResponse':
+        ct = ResponseContentType.TEXT if request.is_api else ResponseContentType.HTML
         return cls(
             request=request,
             status=ResponseStatus.NOT_FOUND,
             content=ResponseStatus.NOT_FOUND.description,
-            content_type=ResponseContentType.TEXT
+            content_type=ct
         )
 
     @classmethod

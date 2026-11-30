@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Callable, Generic, cast, Self, TypeVar
 
 from .common import AppCoT, AppCtx
 from ..core.configs import EXTENSIONS, VIRTUAL_ROUTES_FILENAME
+from ..utils import set_attr
 
 if TYPE_CHECKING:
     from ..core.parser import PyonirFile
@@ -17,7 +18,10 @@ T = TypeVar("T")
 
 class AppConfig:
     """Default Pyonir application configuration."""
-    # path: Path
+
+    def add(self, key: str, value: Any, is_nested: bool = False) -> None:
+        """Adds a configuration value to the environment settings."""
+        set_attr(self, key, value)
 
     @classmethod
     def from_path(
@@ -36,7 +40,7 @@ class AppConfig:
         return cast(T, load_env(path, as_model=as_model))
 
 
-class EnvConfig:
+class EnvConfig(AppConfig):
     """Environment configurations"""
 
 

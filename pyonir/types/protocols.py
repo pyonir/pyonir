@@ -153,7 +153,6 @@ class PyonirProtocol(Protocol):
     is_plugin: bool
     VERSION: str
     app_entrypoint: str | Path
-    use_themes: bool
     themes: Any | None  # PyonirThemes | None
     plugin_manager: Any  # PyonirPluginManager
     template_environment: Any  # PyonirTemplateEnvironment
@@ -164,6 +163,9 @@ class PyonirProtocol(Protocol):
     services: Any # PyonirServiceManager
 
     # Common context and URL properties
+    @property
+    def use_themes(self) -> bool: ...
+
     @property
     def app_dirpath(self) -> Path: ...
 

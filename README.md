@@ -1,8 +1,9 @@
 # Pyonir
-[![PyPI Version](https://img.shields.io/pypi/v/pyonir)](https://pypi.org/project/pyonir/)
-[![Python Version](https://img.shields.io/pypi/pyversions/pyonir)](https://pypi.org/project/pyonir/)
-[![License](https://img.shields.io/github/license/pyonir/pyonir)](https://github.com/pyonir/pyonir/blob/main/LICENSE)
-[![GitHub Stars](https://img.shields.io/github/stars/pyonir/pyonir?style=social)](https://github.com/pyonir/pyonir)
+[![PyPI Version](https://img.shields.io/pypi/v/pyonir?logo=pypi&logoColor=white)](https://pypi.org/project/pyonir/)
+[![Python Version](https://img.shields.io/pypi/pyversions/pyonir?logo=python&logoColor=white)](https://pypi.org/project/pyonir/)
+[![Build](https://github.com/pyonir/pyonir/actions/workflows/pypi-prod-publish.yml/badge.svg)](https://github.com/pyonir/pyonir/actions/workflows/pypi-prod-publish.yml)
+[![License](https://img.shields.io/github/license/pyonir/pyonir)](https://github.com/pyonir/pyonir/blob/main/LICENSE.md)
+[![GitHub Stars](https://img.shields.io/github/stars/pyonir/pyonir?logo=github)](https://github.com/pyonir/pyonir/stargazers)
 
 > A modern Python flat-file web framework with static site generation, file-based routing, and an AI-friendly project structure.
 

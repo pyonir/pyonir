@@ -7,6 +7,14 @@ on:
     paths:
       - '**.py'
       - 'pyproject.toml'
+      - '.github/workflows/**'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - '**.py'
+      - 'pyproject.toml'
+      - '.github/workflows/**'
 
 jobs:
   build-and-publish:
@@ -24,15 +32,21 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install build tools
+      - name: Install dependencies and build tools
         run: |
-          python -m pip install --upgrade build
+          python -m pip install --upgrade pip build pytest
+          pip install -e .
+
+      - name: Run tests with pytest
+        run: |
+          pytest
 
       - name: Build package
         run: |
           python -m build
 
       - name: Publish to PyPI
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
           password: ${{ secrets.PYPI_API_TOKEN }}

@@ -1,35 +1,37 @@
 [build-system]
-requires = ["setuptools>=61.0", "wheel"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "pyonir"
-version = "0.2.5"
-description = "a python library for building web applications"
+version = "0.3.5"
+description = "A Python library for building web applications"
 readme = "README.md"
-requires-python = ">=3.9"
-license = { text = "BSD-3-Clause" }
+requires-python = ">=3.11"
+license = "BSD-3-Clause"
 authors = [
-  { name = "Derry Spann", email = "pyonir@derryspann.com" }
+    { name = "Derry Spann", email = "pyonir@derryspann.com" }
 ]
 dependencies = [
-  "aiofiles",
-  "starlette",
-  "uvicorn",
-  "starlette_session",
-  "starlette_wtf",
-  "pytz",
-  "sortedcontainers",
-  "jinja2",
-  "webassets",
-  "argon2-cffi",
-  "PyJWT",
-  "requests",
-  "mistletoe",
-  "sqlmodel",
-  "pymediainfo",
-  "pillow",
-  "pytest-asyncio",
+    "aiofiles",
+    "asgiref",
+    "argon2-cffi",
+    "cryptography",
+    "jinja2",
+    "mistletoe",
+    "pillow",
+    "PyJWT",
+    "pymediainfo",
+    "pytz",
+    "python-multipart",
+    "requests",
+    "sortedcontainers",
+    "sqlmodel",
+    "starlette",
+    "granian",
+    "webassets",
+    "csscompressor",
+    "rjsmin",
 ]
 
 [project.urls]
@@ -38,12 +40,24 @@ Homepage = "https://pyonir.dev"
 [project.scripts]
 pyonir = "pyonir:cli.pyonir_setup"
 
-[tool.setuptools]
-include-package-data = true
+[project.optional-dependencies]
+dev = ["build", "pytest", "pytest-asyncio", "ruff", "twine"]
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["pyonir*"]
+include = ["pyonir", "pyonir.*"]
 
 [tool.setuptools.package-data]
-pyonir = ["libs/*"]
+pyonir = ["py.typed", "templating/jinja/templates/**/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+
+[tool.ruff]
+target-version = "py311"
+
+[dependency-groups]
+dev = [
+    "pytest-asyncio>=1.5.0",
+]

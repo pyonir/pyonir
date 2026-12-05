@@ -1,8 +1,12 @@
-import os, re, logging
-from typing import Tuple, Dict, List, Any, Optional, Union
-
-from pyonir.core.utils import get_file_created, open_file, get_attr
+import os, re
+from dataclasses import field, dataclass
+from typing import Tuple, Dict, List, Any
+from urllib.parse import urlsplit, urlencode, parse_qsl
 from pathlib import Path
+
+from ..types import PyonirProtocol
+from ..types.common import AppCtx
+from ..utils import get_file_created, open_file, get_attr, extract_parameters
 
 # Pre-compile regular expressions for better performance
 _RE_LEADING_SPACES = re.compile(r'^\s+')
@@ -24,12 +28,12 @@ LOOKUP_DATA_PREFIX = '$data'
 LOOKUP_FILE_PREFIX = '$file' # when self referencing
 LOOKUP_CALLER_PREFIX = '$call'
 FILTER_KEY = '@filter'
+RENDER_KEY = '@render'
 DIRECTIVE_PREFIX = '$'
 VIRTUAL_ROUTES_FILENAME: str = '.virtual_routes'
 
 # Global cache
-NS: List[str] = []
-RETRY_MAP: Dict = {}
+VNS: List[str] = []
 
 
 class FileStatuses(str):
@@ -46,21 +50,199 @@ class FileStatuses(str):
     """Access external and internal with READ and WRITE."""
 
 
-class DeserializeFile:
-    """Context for parsely file processing"""
+@dataclass(slots=True)
+class LookupFileReference:
+    table: str
+    filename: str
+    app_ctx: AppCtx | None = None
+    lookup_field: str | None = None
+    _prefix: str = LOOKUP_DATA_PREFIX
+    _query_params: dict = field(default_factory=dict)
+    _hash_params: str | None = None
+    _path: Path | None = None
+
+    def __post_init__(self):
+        if self.app_ctx is None:
+            self.app_ctx = self.pyonir_app.app_ctx
+
+    def __str__(self) -> str:
+        return self.url
+
+    @property
+    def pyonir_app(self):
+        from ..core.context import get_current_app
+        return get_current_app()
+
+    @property
+    def path(self) -> Path:
+        if self._path is None:
+            self._path = self._resolve_path()
+        return self._path
+
+    @property
+    def url(self) -> str:
+        path = f"{self._prefix}/{self.table}/{self.filename}"
+
+        query = urlencode(self._query_params, doseq=True)
+
+        fragment = self._hash_params
+        if fragment is None and self._prefix == LOOKUP_DATA_PREFIX:
+            fragment = f"data.{self.lookup_field}" if self.lookup_field else "data"
+
+        if query:
+            path += f"?{query}"
+
+        if fragment:
+            path += f"#{fragment}"
+
+        return path
+
+    def resolve(self, app_ctx: AppCtx | None = None, skip_params: bool = False):
+        from ..utils import get_attr, import_module
+        from ..core.query import CollectionQuery, Graphiti, QueryOptions
+        from ..services.media_repository import PyonirMedia
+        # Ref parameters with model will return a generic model to represent the data value
+        filepath = self.path
+        if filepath is None:
+            return
+
+        model = None
+        app_ctx = app_ctx or self.app_ctx or self.pyonir_app.app_ctx
+        query_params = self._query_params
+        generic_model_properties = query_params.get('model')
+        graphiti_model_properties = query_params.get(Graphiti.QUERY_KEY)
+
+        if generic_model_properties == 'PyonirMedia':
+            model = PyonirMedia
+
+        if not model and generic_model_properties:
+            if '.' in generic_model_properties and not graphiti_model_properties:
+                pkg, mod = os.path.splitext(generic_model_properties)
+                mod = mod[1:]
+                model = import_module(pkg, callable_name=mod)
+            else:
+                model = Graphiti(generic_model_properties, app_ctx=app_ctx)
+        if not model and graphiti_model_properties:
+            model = Graphiti(graphiti_model_properties, app_ctx=app_ctx)
+
+        if filepath.is_dir():
+
+            include_extensions = tuple(filter(None, query_params.get('include_extensions', 'md').split('|')))
+            include_names = tuple(filter(None, query_params.get('include_names', '').split('|')))
+            return_all_files = query_params.get('limit','') == '*'
+            query_options = QueryOptions(extensions=include_extensions,
+                                         include_names=include_names,
+                                         exclude_names=(self.filename, 'index.md'),
+                                         force_all=return_all_files
+                                         )
+            collection = CollectionQuery(filepath,
+                                         app_ctx=app_ctx,
+                                         model=model,
+                                         query_filter=query_options)
+            _data = collection.set_params(query_params).paginated_collection()
+        else:
+            _data = PyonirFile.from_cache(str(filepath), app_ctx=app_ctx, model=model)
+            if model: _data = _data.to_schema()
+        res = _data if skip_params else get_attr(_data, self._hash_params) or _data
+        return res
+
+    def _resolve_path(self) -> Path | None:
+
+        roots = {
+            LOOKUP_DATA_PREFIX: self.app_ctx[4],
+            LOOKUP_DIR_PREFIX: self.app_ctx[2],
+        }
+
+        if self._prefix not in roots:
+            raise ValueError(
+                f"Unknown lookup prefix: {self._prefix}"
+            )
+
+        root = Path(roots[self._prefix]).resolve()
+
+        path = (
+            root / self.table / self.filename
+        ).resolve()
+
+        # Prevent references from escaping the configured root.
+        if not path.is_relative_to(root):
+            raise ValueError(
+                f"Reference escapes storage root: {self.url}"
+            )
+
+        render_function = self.pyonir_app.renderers.get("pyformat")
+        path = Path(render_function(str(path)))
+        return path if path.exists() else None
+
+    @staticmethod
+    def has_ref(value: str):
+        prefixes = (LOOKUP_DATA_PREFIX, LOOKUP_DIR_PREFIX)
+        return value.startswith(prefixes)
+
+    @classmethod
+    def from_ref(cls, value: str, app_ctx: AppCtx | None = None) -> "LookupFileReference":
+        prefixes = (LOOKUP_DATA_PREFIX, LOOKUP_DIR_PREFIX)
+        parts = urlsplit(value)
+
+        prefix, sep, relative_path = parts.path.partition("/")
+
+        if not sep or prefix not in prefixes:
+            raise ValueError(
+                f"Invalid lookup reference: {value!r}"
+            )
+
+        path = Path(relative_path)
+
+        if (
+            not path.name
+            or path.is_absolute()
+            or ".." in path.parts
+        ):
+            raise ValueError(
+                f"Invalid lookup path: {relative_path!r}"
+            )
+
+        table = path.parent.as_posix()
+        if table == ".":
+            table = ""
+
+        fragment = parts.fragment or None
+        lookup_field = (
+            fragment.removeprefix("data.")
+            if fragment and fragment.startswith("data.")
+            else None
+        )
+
+        return cls(
+            table=table,
+            filename=path.name,
+            lookup_field=lookup_field,
+            app_ctx=app_ctx,
+            _prefix=prefix,
+            _query_params=dict(
+                parse_qsl(
+                    parts.query,
+                    keep_blank_values=True,
+                )
+            ),
+            _hash_params=fragment,
+        )
+
+class PyonirFile:
     _virtual_route_filename: str = f'{VIRTUAL_ROUTES_FILENAME}.md'
     _routes_dirname: str = "pages"
     """Directory name that contains page files served as file based routing"""
     _invalidate_cache: bool = False
     """Flag to invalidate file cache on next access"""
     _private_prefixes: list = ['@']
+    app = None
 
     def __init__(self,
                 file_path: str,
                 app_ctx: "AppCtx" = None,
                 model: object = None,
                 text_string: str = None):
-        from pyonir.core.app import file_cache
+        from .cache import file_cache
         name, ext = os.path.splitext(os.path.basename(file_path))
         self.app_ctx = app_ctx
         self._blob_keys = []
@@ -76,53 +258,85 @@ class DeserializeFile:
         self.text_string = text_string
         self.file_lines = None
         self.file_line_count = None
-        self.data: Dict = {}
+        self.data: dict = {}
         self.is_virtual_route = None
         self.is_virtual_catchall_route = False
         self.is_page = None
+        self._retry = []
         # Page specific attributes
-        if not self.text_string:
-            ctx_name, ctx_url, contents_dirpath, ssg_path, datastore_path = app_ctx or ("", "", "", "", "",)
+        ctx_name, ctx_url, contents_dirpath, ssg_path, datastore_path = app_ctx or (
+            "", "", None, None, None
+        )
+        file_path = Path(file_path)
+        if not self.text_string and file_path.is_relative_to(contents_dirpath):
+
+            # Resolve relative path from contents directory
             contents_relpath = (
-                file_path.replace(contents_dirpath, "").lstrip("/") if contents_dirpath else ""
+                file_path.relative_to(contents_dirpath)
+                if contents_dirpath is not None
+                else None
             )
-            contents_dirname = contents_relpath.split("/")[0]
+
+            contents_dirname = contents_relpath.parts[0] if contents_relpath else ""
+
             is_page = contents_dirname == self._routes_dirname
-            self.file_contents_dirpath = contents_dirpath or self.file_dirpath
+
+            self.file_contents_dirpath = contents_dirpath or file_path.parent
             self.is_page = is_page
+
             self.is_home = (
-                is_page and contents_relpath == f"{self._routes_dirname}/index"
+                is_page
+                and contents_relpath == Path(self._routes_dirname) / "index"
             )
-            self.is_virtual_route = self.file_path.endswith(DeserializeFile._virtual_route_filename)
-            # page attributes
+
+            self.is_virtual_route = (
+                file_path.name == PyonirFile._virtual_route_filename
+            )
+
+            # Page attributes
             if not self.is_virtual_route:
-                surl = (
-                    re.sub(rf"\b{contents_dirname}/\b|\bindex\b", "", contents_relpath)
-                    if is_page
-                    else contents_relpath
-                )
-                slug = (
-                    f"{ctx_url or ''}/{surl}".lstrip("/")
-                    .rstrip("/")
-                    .lower()
-                    .replace(self.file_ext, "")
-                )
-                url = "/" if self.is_home else "/" + slug
+                if contents_relpath is not None:
+                    route_path = (
+                        Path(*contents_relpath.parts[1:])
+                        if is_page
+                        else contents_relpath
+                    )
+
+                    # Remove index filename for page routes
+                    if is_page and route_path.stem == "index":
+                        route_path = route_path.parent
+                    else:
+                        route_path = route_path.with_suffix("")
+
+                    surl = route_path.as_posix()
+                    if surl == ".":
+                        surl = ""
+                else:
+                    surl = ""
+
+                slug = "/".join(
+                    part.strip("/")
+                    for part in (ctx_url or "", surl)
+                    if part and part.strip("/")
+                ).lower()
+
+                url = "/" if self.is_home else f"/{slug}"
+
                 self.data["url"] = url
                 self.data["slug"] = slug
 
         # process file data
         self.deserializer()
         # Post-processing
-        self.apply_filters()
         self.extend_data()
+        self.apply_renderer()
         file_cache.add(self)
 
     @classmethod
     def from_cache(cls, file_path: str, app_ctx: "AppCtx" = None,
                 model: object = None,
                 text_string: str = None):
-        from pyonir.core.app import file_cache
+        from .cache import file_cache
         cache_file = file_cache.read(file_path)
         if cache_file and model:
             cache_file.schema = model
@@ -136,20 +350,20 @@ class DeserializeFile:
     def file_dirpath(self):
         return self._file_dirpath
 
-    def replay_retry(self):
+    def retry_virtual(self, target_route: str = None):
         """Replays deserializing line with new values"""
-        retries = RETRY_MAP.get(self.file_path)
-        if not retries:
-            return
-        fd = self.__dict__
-        for key, value in retries:
-            lookup_fpath, file_name, app_ctx, has_attr_path, query_params = value
-            lookup_fpath = self.process_site_filter('pyformat', lookup_fpath, fd) if '{' in lookup_fpath else lookup_fpath
-            v = parse_ref_to_files(lookup_fpath, file_name, app_ctx, attr_path=has_attr_path, query_params=query_params)
-            update_nested(key.split('.')[1:], self.data, data_update=v)
-            pass
+        for key, retry_value, context in self._retry:
+            route_path = (context or {}).pop("namespace", None)
+            route_callback = (context or {}).pop("callback", None)
+            v = None
+            if route_path != target_route: continue
+            if isinstance(retry_value, LookupFileReference):
+                v = retry_value.resolve(self.app_ctx)
+            if callable(route_callback):
+                v = route_callback(retry_value)
+            update_nested(key.split('.'), self.data, data_update=v)
 
-        RETRY_MAP.clear()
+        self._retry.clear()
 
     def extend_data(self):
         """Merges file data from another file"""
@@ -157,20 +371,19 @@ class DeserializeFile:
         if not ext: return
         self.data = {**ext, **self.data}
 
-    def apply_filters(self, purge: bool = False):
-        """Applies filter methods to data attributes"""
-        if not bool(self.data): return
-        if self.data.get(FILTER_KEY):
-            self._filters = merge_dict_lists_unique(self.data.get(FILTER_KEY), self._filters)
-        if not self._filters: return
-        for filtr, datakeys in self._filters.items():
-            for key in datakeys:
-                mod_val = self.process_site_filter(
-                    filtr, get_attr(self.data, key), {"page": self.data}
-                )
-                update_nested(key, self.data, data_update=mod_val)
-        if purge:
-            del self.data[FILTER_KEY]
+    def apply_renderer(self, render_map: list | None = None):
+        """Applies render methods to data attributes"""
+        file_renderers = self.data.pop(RENDER_KEY, [])
+        if file_renderers:
+            render_map = [(self.app.renderers.get(r), file_renderers[r], self.app) for r in file_renderers.keys()]
+        render_map = render_map or []
+        for render_func, render_props, render_app in render_map:
+            for prop in render_props:
+                prop_value = get_attr(self.data, prop)
+                extra_context = {"page": self.data}
+                rendered_prop_value = render_func(prop_value, extra_context)
+                # assign new value to data
+                update_nested(prop, self.data, data_update=rendered_prop_value)
 
     def deserializer(self):
         """Deserialize file line strings into map object"""
@@ -185,9 +398,9 @@ class DeserializeFile:
             self.data = open_file(self.file_path, rtn_as="json") or {}
         return True
 
-    def __lt__(self, other: 'DeserializeFile') -> bool:
-        """Compares two DeserializeFile instances based on their created_on attribute."""
-        if not isinstance(other, DeserializeFile):
+    def __lt__(self, other: 'PyonirFile') -> bool:
+        """Compares two PyonirFile instances based on their created_on attribute."""
+        if not isinstance(other, PyonirFile):
             return True
         return self.file_created_on < other.file_created_on
 
@@ -220,14 +433,14 @@ class DeserializeFile:
             else FileStatuses.PUBLIC
         )
 
-    @staticmethod
-    def process_site_filter(filter_name: str, value: any, kwargs=None):
-        from pyonir import Site
-
-        if not Site or (not Site.SSG_IN_PROGRESS and not Site.server):
-            return value
-        site_filter = Site.Parsely_Filters.get(filter_name)
-        return site_filter(value, kwargs) if site_filter else value
+    # @staticmethod
+    # def process_site_filter(filter_name: str, value: any, kwargs=None):
+    #     from pyonir import Site
+    #
+    #     if not Site or (not Site.SSG_IN_PROGRESS and not Site.server):
+    #         return value
+    #     site_filter = Site.Parsely_Filters.get(filter_name)
+    #     return site_filter(value, kwargs) if site_filter else value
 
     @classmethod
     def load(cls, json_str: str) -> dict:
@@ -245,13 +458,13 @@ class DeserializeFile:
         self.data = {}
         self._blob_keys.clear()
         self.deserializer()
-        self.apply_filters()
+        # self.apply_filters()
         self.extend_data()
 
     def prev_next(self):
-        from pyonir.core.database import CollectionQuery
+        from pyonir.core.query import CollectionQuery
 
-        if self.file_dirname != "pages" or self.is_home:
+        if self.is_page or self.is_home or self.is_virtual_catchall_route:
             return None
         return CollectionQuery.prev_next(self)
 
@@ -260,86 +473,83 @@ class DeserializeFile:
         if not filter_key in self._filters: self._filters[filter_key] = []
         self._filters[filter_key].append(data_key)
 
-    def to_schema(self, schema: object = None):
+    def to_schema(self, schema: object = None) -> 'PyonirPage':
         """Returns a schema representation of the file data"""
-        from pyonir.core.mapper import dto_mapper
-        return dto_mapper(self, schema or self.schema) if schema or self.schema and self.data else self.data
+        from ..core.mappers import dto_mapper
+        from ..core.page import PyonirPage
+        if self.is_page and schema is None:
+            schema = PyonirPage
+        return dto_mapper(self, schema or self.schema) if (schema or self.schema and self.data) else self.data
 
-    def to_named_tuple(self):
-        """Returns a tuple representation of the file data"""
-        from collections import namedtuple
-
-        file_keys = [
-            *self.data.keys(),
-            "file_name",
-            "file_ext",
-            "file_path",
-            "file_dirpath",
-            "file_dirname",
-        ]
-        PageTuple = namedtuple("PageTuple", file_keys)
-        return PageTuple(
-            **self.data,
-            file_name=self.file_name,
-            file_ext=self.file_ext,
-            file_path=self.file_path,
-            file_dirpath=self.file_dirpath,
-            file_dirname=self.file_dirname,
-        )
+    # def to_named_tuple(self):
+    #     """Returns a tuple representation of the file data"""
+    #     from collections import namedtuple
+    #
+    #     file_keys = [
+    #         *self.data.keys(),
+    #         "file_name",
+    #         "file_ext",
+    #         "file_path",
+    #         "file_dirpath",
+    #         "file_dirname",
+    #     ]
+    #     PageTuple = namedtuple("PageTuple", file_keys)
+    #     return PageTuple(
+    #         **self.data,
+    #         file_name=self.file_name,
+    #         file_ext=self.file_ext,
+    #         file_path=self.file_path,
+    #         file_dirpath=self.file_dirpath,
+    #         file_dirname=self.file_dirname,
+    #     )
 
     def to_dict(self, **kwargs):
         """Returns a dictionary representation of the file data"""
-        return {k: v for k,v in self.data.items() if not k.startswith('@')} if self.file_exists else self.data
+        from ..utils import to_dict
+        return to_dict(self, **kwargs) if self.file_exists else self.data
 
-    def output_html(self, req: "PyonirRequest") -> str:
+    def render_html(self, req) -> str:
         """Renders and html output"""
-        from pyonir import Site
-        from pyonir.core.page import BasePage
-        from pyonir.core.mapper import dto_mapper
-
-        page: BasePage = dto_mapper(self, BasePage)
-        Site.apply_globals({"prevNext": self.prev_next, "page": page, "request": req})
-        html = Site.TemplateEnvironment.get_template(page.template).render()
+        app_ctx = req.ctx_app
+        page = self.to_schema()
+        app_ctx.apply_globals({"prevNext": self.prev_next, "page": page, "request": req})
+        self.apply_renderer(req.file_route_renderers)
+        html = app_ctx.template_environment.get_template(page.template).render()
         return html
 
-    def output_json(self, data_value: any = None) -> str:
+    def render_json(self, data_value: any = None) -> str:
         """Outputs a json string"""
-        from .utils import to_json
+        from ..utils import to_json
         data = data_value or self
         return to_json(data)
 
-    def generate_static_file(self, page_request: "PyonirRequest" = None, rtn_results=False):
+    def generate_static_file(self, page_request: "PyonirASGIRequest" = None, rtn_results=False):
         """Generate target file as html or json. Takes html or json content to save"""
-        from pyonir import Site
-        from pyonir.core.utils import create_file
-        from pyonir import PyonirRequest
-        page_request: PyonirRequest = page_request
+        from ..utils import create_file
+        from ..server.request import PyonirASGIRequest
+        page_request: PyonirASGIRequest = page_request
         count = 0
         html_data = None
         json_data = None
-        ctx_static_path = (
-            self.app_ctx[3] if self.app_ctx else ""
-        )
+        ctx_static_path = self.app_ctx[3]
+        ctx_static_route = self.app_ctx[1]
+        ctx_app = page_request.ctx_app
         slug = self.data.get("slug")
-        is_plgn_pg = self.app_ctx[1].endswith(slug.strip('/')) if self.app_ctx[1] else False
-        slug = '' if is_plgn_pg else slug
-        ctx_static_path = self.app_ctx[3] if is_plgn_pg else ctx_static_path
-        def render_save():
-            # -- Render Content --
-            html_data = self.output_html(page_request)
-            json_data = self.to_dict()
-            # -- Save contents --
-            create_file(path_to_static_html, html_data)
-            create_file(path_to_static_api, json_data)
-            return 2
 
-        # -- Get static paths --
-        path_to_static_api = os.path.join(
-            ctx_static_path, Site.API_DIRNAME, slug, "index.json"
-        )
-        path_to_static_html = os.path.join(ctx_static_path, slug, "index.html")
+        path_to_static_api = ctx_static_path / ctx_app.api_dirname / slug / "index.json"
+        path_to_static_html = ctx_static_path  / slug / "index.html"
 
-        count += render_save()
+        # -- Render Content --
+        html_data = self.render_html(page_request)
+        json_data = self.render_json({
+            "status_code": 200,
+            "message": "static",
+            "data": self.data,
+        })
+
+        # -- Save contents --
+        count += create_file(str(path_to_static_html), html_data)
+        count += create_file(str(path_to_static_api), json_data)
 
         # if page_request:
         #     for pgnum in range(1, page_request.paginate):
@@ -392,7 +602,7 @@ def update_nested(attr_path, data_src: dict, data_merge=None, data_update=None, 
     Returns:
         tuple[bool, Any]: (completed, updated data or found value)
     """
-    from .utils import merge_dict
+    from ..utils import merge_dict
     def update_value(target, val):
         """Mutates target with val depending on type compatibility."""
         if target == val:
@@ -527,104 +737,31 @@ def serializer(json_map: dict, namespace: list = [], inline_mode: bool = False, 
         [lines.append(f"{mlk}\n{mlv}") for mlk, mlv in multi_line_keys]
     return "\n".join(lines)
 
-def parse_ref_to_files(filepath, file_name, app_ctx, attr_path: str = None, query_params=None):
-    if query_params is None:
-        query_params = {}
-    from pyonir.core.database import CollectionQuery, DeserializeFile
-    from pyonir.core.utils import get_attr
-    from pyonir.core.loaders import import_module
-    from pyonir.core.schemas import Graphiti
-    as_dir = os.path.isdir(filepath)
-    # Ref parameters with model will return a generic model to represent the data value
-    model = None
-    generic_model_properties = query_params.get('model')
-    graphiti_model_properties = query_params.get(Graphiti.QUERY_KEY)
-    if generic_model_properties:
-        if '.' in generic_model_properties and not generic_model_properties.startswith('{'):
-            pkg, mod = os.path.splitext(generic_model_properties)
-            mod = mod[1:]
-            model = import_module(pkg, callable_name=mod)
-        else:
-            model = Graphiti(generic_model_properties, app_ctx=app_ctx)
-    if graphiti_model_properties:
-        model = Graphiti(graphiti_model_properties, app_ctx=app_ctx)
+# def normalize_lookup_path(value_path: str, file_ctx: PyonirFile = None):
+#     """Replace Lookup prefix with actual root path value"""
+#     # from utils import parse_url_params, extract_parameters
+#
+#     def find_prefix(path: str, prefixes: tuple[str, ...] = None):
+#         prefixes = prefixes or (LOOKUP_DIR_PREFIX, LOOKUP_DATA_PREFIX, LOOKUP_CALLER_PREFIX)
+#         prefix = min(
+#             (p for p in prefixes if p in path),
+#             key=path.find,
+#             default=None
+#         )
+#
+#         if prefix is None:
+#             return None, path
+#
+#         return prefix, path.replace(prefix+'/', "", 1)
+#
+#     if value_path.startswith((LOOKUP_DIR_PREFIX, LOOKUP_DATA_PREFIX, LOOKUP_CALLER_PREFIX)):
+#         prefix, vp = find_prefix(value_path)
+#
+#         return f"{str(Path(file_ctx.file_contents_dirpath) / vp)}", prefix
+#
+#     return value_path, None
 
-    if as_dir:
-        # use proper app context for path reference outside of scope is always the root level
-        include_names = tuple(query_params.get('include_names').split('|')) if query_params.get('include_names') else None
-        return_all_files = query_params.get('limit','') == '*'
-
-        collection = CollectionQuery(filepath, app_ctx=app_ctx,
-                                     model=model,
-                                     include_names=include_names,
-                                     exclude_names=(file_name, 'index.md'),
-                                     force_all=return_all_files)
-        _data = collection.set_params(query_params).paginated_collection()
-    else:
-        if not attr_path: attr_path = 'data'
-        _data = DeserializeFile(filepath, app_ctx=app_ctx, model=model)
-        if model: _data = _data.to_schema()
-    res = get_attr(_data, attr_path) or _data
-    return res
-
-def parse_lookup_path(value_path: str, base_path: str, file_ctx: object = None):
-    from pyonir.core.utils import parse_url_params
-    rel_base_path = file_ctx and file_ctx.file_dirpath
-    has_lookup = isinstance(value_path, str) and value_path.strip().startswith((LOOKUP_CALLER_PREFIX, LOOKUP_DATA_PREFIX, LOOKUP_DIR_PREFIX))
-    if not has_lookup:
-        return None, None, None, None
-    _query_params = value_path.split("?").pop() if "?" in value_path else False
-    query_params = parse_url_params(_query_params) if _query_params else {}
-    has_attr_path = value_path.split("#",1)[-1].replace(f"?{_query_params}", "") if "#" in value_path else ''
-    is_caller = value_path.strip().startswith(LOOKUP_CALLER_PREFIX)
-    value_path = value_path.replace(f"{LOOKUP_DIR_PREFIX}/", "") \
-        .replace(f"{LOOKUP_DATA_PREFIX}/", "") \
-        .replace(f"{LOOKUP_CALLER_PREFIX}/", "") \
-        .replace(f"?{_query_params}", "") \
-        .replace(f'#{has_attr_path}', '')
-    if '{' in value_path:
-        value_path = file_ctx.process_site_filter('pyformat', value_path, file_ctx.__dict__)
-    if is_caller:
-        value_path = value_path.strip().replace(f"{LOOKUP_CALLER_PREFIX}/", "")
-    else:
-        value_path = value_path.replace('../', '').replace('/*', '')
-        value_path = os.path.join(base_path, *value_path.split("/"))
-    if value_path[:-1] == base_path:
-        value_path = rel_base_path
-    return value_path, query_params, has_attr_path, is_caller
-
-def process_lookups(value_str: str, file_ctx: DeserializeFile = None) -> Optional[Union[str, dict, list]]:
-    """Process $dir and $data lookups in the value string"""
-    app_ctx: list = file_ctx.app_ctx
-    file_contents_dirpath: str = file_ctx.file_contents_dirpath
-    file_name: str = file_ctx.file_name + file_ctx.file_ext
-
-    value_str = value_str.strip()
-    has_lookup = value_str.startswith((LOOKUP_DIR_PREFIX, LOOKUP_DATA_PREFIX, LOOKUP_CALLER_PREFIX))
-
-    if has_lookup:
-        from pyonir.core.utils import parse_url_params
-        base_path = app_ctx[-1:][0] if value_str.startswith(LOOKUP_DATA_PREFIX) else file_contents_dirpath
-        lookup_fpath, query_params, has_attr_path, is_caller = parse_lookup_path(value_str, base_path=base_path, file_ctx=file_ctx)
-
-        if is_caller:
-            from pyonir import Site
-            func = Site.load_function_from_path(lookup_fpath) if Site else None
-            data = func() if callable(func) else func
-            return data
-
-        if not os.path.exists(lookup_fpath):
-            logging.info(f"FileNotFoundError: {lookup_fpath}")
-            if file_ctx.is_virtual_route:
-                track_retry(file_ctx.file_path, (lookup_fpath, file_name, app_ctx, has_attr_path, query_params))
-            return None
-        return parse_ref_to_files(lookup_fpath, file_name, app_ctx, attr_path=has_attr_path, query_params=query_params)
-    elif value_str.startswith(LOOKUP_FILE_PREFIX):
-        val_path = value_str.split(LOOKUP_FILE_PREFIX).pop()[1:]
-        return get_attr(file_ctx, val_path) or value_str
-    return value_str
-
-def deserialize_line(line_value: str, container_type: Any = None, file_ctx: DeserializeFile = None) -> Any:
+def deserialize_line(line_value: str, container_type: Any = None, file_ctx: PyonirFile = None) -> Any:
     """Deserialize string value to appropriate object type"""
 
     if not isinstance(line_value, str):
@@ -646,6 +783,7 @@ def deserialize_line(line_value: str, container_type: Any = None, file_ctx: Dese
         v = parse_line(line_value)
         return group_tuples_to_objects([v], parent_container=dict())
 
+    ctx = {"namespace": (VNS[0] if len(VNS) else None)}
     is_num = is_num(line_value)
     if is_num != 'NAN':
         return is_num
@@ -656,10 +794,14 @@ def deserialize_line(line_value: str, container_type: Any = None, file_ctx: Dese
     elif isinstance(container_type, list):
         return [deserialize_line(v, file_ctx=file_ctx)  for v in line_value.split(', ')]
     elif line_value.startswith((LOOKUP_DIR_PREFIX, LOOKUP_DATA_PREFIX, LOOKUP_CALLER_PREFIX, LOOKUP_FILE_PREFIX)):
-        return process_lookups(line_value, file_ctx=file_ctx)
-    if line_value.startswith('$'): # Line has python template string
-        line_value = file_ctx.process_site_filter("pyformat", line_value[1:], file_ctx.__dict__)
-    return line_value.lstrip('$')
+        lf = LookupFileReference.from_ref(line_value, app_ctx=file_ctx.app_ctx)
+        if not lf.path:
+            track_virtual_retry(file_ctx, value=lf, extra_context=ctx)
+        return lf.resolve(file_ctx.app_ctx)
+    elif line_value.startswith('$'):
+        return execute_renderer(file_ctx, render_key="pyformat", input_value=line_value.lstrip('$'), extra_context=ctx)
+        # return process_lookups(line_value, file_ctx=file_ctx)
+    return line_value
 
 def get_container_type(delim):
     if LST_DLM == delim:
@@ -669,22 +811,20 @@ def get_container_type(delim):
     else:
         return str()
 
-def track_retry(file_path: str, value: any):
+def track_virtual_ns(key):
+    if key:
+        VNS.append(str(key).strip())
+        return
+
+def untrack_virtual_ns(is_child: bool):
+    if not is_child: return
+    VNS.pop()
+
+def track_virtual_retry(file: PyonirFile, value: str | LookupFileReference, extra_context: dict = None):
     """Tracks lines to deserialize"""
-    if not RETRY_MAP.get(file_path):
-        RETRY_MAP[file_path] = [(".".join(NS), value)]
-    else:
-        RETRY_MAP[file_path].append((".".join(NS), value))
-    NS.pop()
+    file._retry.append((".".join(VNS[1:] or VNS), value, extra_context))
 
-def track_namespace(key: str, is_root: bool = False):
-    """Tracks object namespace by key"""
-    if not key or key.strip().startswith(FILTER_KEY): return
-    if is_root:
-        NS.clear()
-    NS.append(key.strip())
-
-def parse_line(line: str, from_block_str: bool = False, file_ctx: Any = None) -> tuple:
+def parse_line(line: str, from_block_str: bool = False, file_ctx: PyonirFile = None) -> tuple:
     """partition key value pairs"""
 
     try:
@@ -706,6 +846,7 @@ def parse_line(line: str, from_block_str: bool = False, file_ctx: Any = None) ->
         line_type = get_container_type(delim) if delim else str()
         is_parent = not value and key is not None
         is_str_block = is_parent and isinstance(line_type, str)
+        is_nested = key and "." in key
         if start_fence_block:
             line = line.replace(BLOCK_CODE_FENCE, '').replace(BLOCK_PREFIX_STR, '')
             key = parse_directive(line, file_ctx)
@@ -713,21 +854,23 @@ def parse_line(line: str, from_block_str: bool = False, file_ctx: Any = None) ->
             value = None
             is_str_block = True
             is_parent = True
-        line_count = count_tabs(line)
-        track_namespace(key, is_root=(line_count==0 or is_parent))
+        tab_count = count_tabs(line)
+        track_virtual_ns(key)
+        # track_namespace(key, is_root=(tab_count==0 or is_parent or is_nested))
         if not from_block_str:
             key = key.strip() if key else None
             value = deserialize_line(value, container_type=line_type, file_ctx=file_ctx) if value else None
         elif value:
             value += '\n'
-        return line_count, key, line_type, value, (is_str_block, is_parent)
+        untrack_virtual_ns(tab_count and file_ctx.is_virtual_route)
+        return tab_count, key, line_type, value, (is_str_block, is_parent)
     except Exception as e:
         raise e
 
 def group_tuples_to_objects(items: list[tuple],
                             parent_container: any = None,
                             use_grouped: bool = False,
-                            file_ctx: DeserializeFile = None,
+                            file_ctx: PyonirFile = None,
                             compress_strings: bool = False) -> list[dict]:
     """Groups list of tuples into list of objects or other container types """
 
@@ -766,11 +909,11 @@ def group_tuples_to_objects(items: list[tuple],
 
     return grouped or parent_container
 
-def is_comment(line: str) -> bool:
+def _is_comment(line: str) -> bool:
     """Fast comment check using tuple unpacking"""
     return line.startswith((SINGLE_LN_COMMENT, MULTI_LN_COMMENT))
 
-def collect_block_lines(lines: list, curr_tabs: int, is_str_block: tuple[bool, bool] = None, parent_container: Any = None, file_ctx: DeserializeFile = None) -> Tuple[list, int]:
+def collect_block_lines(lines: list, curr_tabs: int, is_str_block: tuple[bool, bool] = None, parent_container: Any = None, file_ctx: PyonirFile = None) -> Tuple[list, int]:
     """Collects lines until stop string is found"""
     collected_lines = []
     cursor = 0
@@ -808,7 +951,7 @@ def collect_block_lines(lines: list, curr_tabs: int, is_str_block: tuple[bool, b
                                                   compress_strings=compress_strings)
     return collected_lines, cursor
 
-def process_lines(file_lines: list[str], cursor: int = 0, data_container: Dict[str, Any] = None, file_ctx: DeserializeFile = None) -> Dict[str, Any]:
+def process_lines(file_lines: list[str], cursor: int = 0, data_container: Dict[str, Any] = None, file_ctx: PyonirFile = None) -> Dict[str, Any]:
     """Process lines iteratively instead of recursively"""
 
     if data_container is None:
@@ -822,7 +965,7 @@ def process_lines(file_lines: list[str], cursor: int = 0, data_container: Dict[s
             cursor += 1
             continue
 
-        if is_comment(line):
+        if _is_comment(line):
             cursor += 1
             continue
 
@@ -841,10 +984,11 @@ def process_lines(file_lines: list[str], cursor: int = 0, data_container: Dict[s
 
         if not line_tabs:
             update_nested(line_key, data_container, data_merge=line_value)
+            VNS.clear()
 
     return data_container
 
-def parse_directive(value: str, file_ctx: DeserializeFile):
+def parse_directive(value: str, file_ctx: PyonirFile):
     key = None
     alias = None
     filters = []
@@ -864,15 +1008,16 @@ def parse_directive(value: str, file_ctx: DeserializeFile):
 
     return alias or key
 
-def merge_dict_lists_unique(*datasets):
-    from collections import defaultdict
-    result = defaultdict(list)
-
-    for dataset in datasets:
-        if not dataset: continue
-        for key, values in dataset.items():
-            for value in values:
-                if value not in result[key]:
-                    result[key].append(value)
-
-    return dict(result)
+def execute_renderer(file_ctx: PyonirFile, render_key: str, input_value: any, extra_context: dict | None = None):
+    app = file_ctx.app
+    file_context = file_ctx.__dict__
+    if not app.ssg_in_progress and not app.server:
+        return input_value
+    if isinstance(extra_context, dict):
+        file_context.update(extra_context)
+    render_function = app.renderers.get(render_key)
+    return_value = render_function(input_value, file_context) if callable(render_function) else input_value
+    if return_value == input_value and file_ctx.is_virtual_route:
+        extra_context["callback"] = render_function
+        track_virtual_retry(file_ctx, input_value, extra_context=extra_context)
+    return return_value

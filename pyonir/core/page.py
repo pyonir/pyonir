@@ -1,7 +1,5 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
-import os, pytz
-from typing import Any
 from pathlib import Path
 from typing import Tuple, List
 
@@ -22,7 +20,7 @@ class PageStatus(str):
 
 
 @dataclass
-class BasePage:
+class PyonirPage:
     """Represents a single page returned from a web request"""
     __alias__ = {'created_on': 'file_created_on', 'modified_on': 'file_modified_on'}
     template: str = 'pages.html'
@@ -32,11 +30,11 @@ class BasePage:
     created_on: datetime = None
     modified_on: datetime = None
     _category: str = ''
-    _subcategories: str = ''
+    _subcategories: list = field(default_factory=list)
 
     def __lt__(self, other) -> bool:
         """Compares two BasePage instances based on their created_on attribute."""
-        if not isinstance(other, BasePage):
+        if not isinstance(other, PyonirPage):
             return True
         return self.created_on < other.created_on
 
@@ -52,7 +50,7 @@ class BasePage:
 
     @property
     def subcategory(self):
-        return self._subcategories[0]
+        return self._subcategories[0] if self._subcategories else None
 
     @staticmethod
     def parse_taxonomy(path: str) -> Tuple[str, List[str]]:

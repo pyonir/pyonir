@@ -32,7 +32,7 @@ Pyonir combines the simplicity of flat-file CMSs with the flexibility of a moder
 
 **Requirements**
 
-* Python 3.9+
+* Python 3.11+
 
 Install Pyonir:
 

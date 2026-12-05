@@ -64,9 +64,10 @@ def to_dict(ins_obj, **kwargs) -> dict:
     from enum import Enum
     from ..utils import get_attr
     from ..core.parser import PyonirFile
+    kwargs['exclude'] = [*(kwargs.get('exclude') or []), 'file_path', 'file_dirpath',]
     obfuscate: bool = kwargs.get('obfuscate', True)
     include: list = kwargs.get('include', [])
-    exclude: list = kwargs.get('exclude', ['file_path','file_dirpath'])
+    exclude: list = kwargs.get('exclude')
     private_keys = get_attr(ins_obj, '_private_keys') or []
     is_property = lambda attr: isinstance(get_attr(ins_obj.__class__, attr, None), property)
     obfuscated = lambda attr: obfuscate and attr in private_keys

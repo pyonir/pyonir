@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from ..schemas.column_types import unique, index, fk
-from ..schemas.schema_base import PyonirSchema
+from ..schemas.schema_base import PyonirSchema, PyonirDTO
 
 
 class PermissionLevel(str):
@@ -101,41 +101,7 @@ class AuthProvider(StrEnum):
     GITHUB = "github"
 
 @dataclass
-class Job(PyonirSchema, table_name="jobs", lookup_key='label', file_name="{job.key}.json"):
-    label: str
-
-    @property
-    def key(self):
-        return self.formated_filename(self.label)
-
-    @classmethod
-    def sql_after_create(cls, dbc: PyonirDatabaseService):
-        """Sets up the database with the report types"""
-        import os
-        for report_cat in Jobs.all():
-            # dbc.insert(report_cat)
-            _file_dirpath = str(os.path.join(dbc.datastore_path, report_cat._table_name))
-            report_cat.set_file_path(os.path.join(_file_dirpath, report_cat.key+'.json'))
-            if not report_cat._file_path.exists():
-                report_cat.save_to_file()
-
-    def formated_filename(self, filename: str = None):
-        return (filename or self.label).lower().replace(',','').replace(' ','_')
-
-class Jobs:
-    SOFTWARE_DEV = Job(label="Software Dev")
-    PROJECT_MANAGER = Job(label="Project Manager")
-
-    @classmethod
-    def all(cls):
-        # Return all class attributes that are instances of ContentCategory
-        return [
-            value for name, value in cls.__dict__.items()
-            if isinstance(value, Job)
-        ]
-
-@dataclass
-class PyonirAuthUser(PyonirSchema, file_name="account.json"):
+class PyonirAuthUser(PyonirDTO, file_name="account.json"):
     """Represents a user identity used by Pyonir's security system."""
 
     uid: index[str]
@@ -144,12 +110,9 @@ class PyonirAuthUser(PyonirSchema, file_name="account.json"):
     username: str | None = None
     metadata: dict = field(default_factory=dict)
     auth_provider: AuthProvider | None = None
-    job: fk[Job] = None
 
     def __post_init__(self):
         self.set_file_path(self.account_dirpath / self._file_name)
-        if not self.job:
-            self.job = Jobs.PROJECT_MANAGER
 
     @property
     def role(self) -> PyonirRole | None:

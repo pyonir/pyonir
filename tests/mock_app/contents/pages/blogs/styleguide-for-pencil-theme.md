@@ -1,5 +1,6 @@
 title: Pencil Theme style guide
-===
+
+````html
 <main class="container">
   <!-- Preview -->
   <section id="preview">
@@ -373,3 +374,4 @@ title: Pencil Theme style guide
   </section>
   <!-- ./ Loading -->
 </main>
+````

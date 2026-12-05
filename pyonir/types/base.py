@@ -41,7 +41,11 @@ class AppConfig:
 
 
 class EnvConfig(AppConfig):
-    """Environment configurations"""
+    """Application configuration values loaded from environment variables.
+
+    This class defines all required configuration fields for the application,
+    including feature flags and database connection settings.
+    """
 
 
 

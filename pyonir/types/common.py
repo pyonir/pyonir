@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple, TypeAlias, Any, Callable, TypeVar
+from typing import Dict, List, Optional, Set, Tuple, TypeAlias, Any, Callable, TypeVar, Generic
 
 # from pyonir.types import PyonirBase
-
+T = TypeVar("T")
 AppT = TypeVar("AppT", bound='PyonirBase')
 AppCoT = TypeVar("AppCoT", bound='PyonirBase', covariant=True)
 
@@ -59,6 +59,3 @@ AppRequestPaths: TypeAlias = Tuple[
     RoutePath | None,
     AppPaths,
 ]
-
-
-

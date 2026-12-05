@@ -34,6 +34,7 @@ class UnwrappedType:
     is_schema: bool = False
     is_graphiti: bool = False
     is_scalar: bool = False
+    is_generated: bool = False
     constraints: tuple = field(default_factory=tuple)
     _default_value: Any = inspect.Parameter.empty
     _is_fk: bool = False
@@ -130,8 +131,11 @@ class UnwrappedType:
 
     def coerce_value(self, value: Any, enforce_type: bool = False, skip_coerce: bool = False) -> Any:
         from ..utils import deserialize_datestr
+        from ..schemas import PyonirDTO
 
-        value = self.verify_type(value, enforce_type=enforce_type)
+        # value = self.verify_type(value, enforce_type=enforce_type)
+        if value is None and self.default_value:
+            return self.default_value
         if skip_coerce: return value
         ft = self.base
         ft_params = self.args
@@ -168,10 +172,22 @@ class UnwrappedType:
         if self.is_object:
             if self.is_fk and isinstance(value, str):
                 from ..core.parser import LookupFileReference
-                lfr = LookupFileReference.from_ref(value)
-                return dto_mapper(lfr.resolve(), self)
+                v = value
+                is_kinda_json = value.strip().startswith(('{','['))
+                is_lfr = LookupFileReference.has_ref(v)
+                if is_lfr:
+                    lfr = LookupFileReference.from_ref(v)
+                    v = lfr.resolve(skip_params=bool(lfr.lookup_field))
+                elif is_kinda_json:
+                    try:
+                        v = json.loads(v)
+                    except Exception as e:
+                        pass
+                cls_ins: PyonirDTO = dto_mapper(v, self)
+                if is_lfr: cls_ins.set_file_path(lfr.path)
+                return cls_ins
 
-            return value if has_container_type else dto_mapper(value, self, is_fk=self.is_fk)
+            return value if has_container_type else dto_mapper(value, self)
 
         if self.is_mapping:
             if not ft_params and has_container_type: return value
@@ -501,7 +517,7 @@ def is_mappable_type(tp):
 
 def is_scalar_type(tp):
     sclrs = (int, float, str, bool, EnumType)
-    return tp in sclrs or (isinstance(tp, type) and issubclass(tp, sclrs))
+    return tp in sclrs or (isinstance(tp, type) and issubclass(tp, sclrs)) or isinstance(tp, sclrs)
 
 def is_integer_enum(enum_tp):
     return issubclass(enum_tp, IntEnum)
@@ -530,7 +546,7 @@ def lookup_fk(value: str, app_ctx: AppCtx | None = None):
             pass
     return value
 
-def dto_mapper(input_value: Union[Any, PyonirFile], cls: Union['BaseSchema', UnwrappedType, type], is_fk: bool = False) -> object:
+def dto_mapper(input_value: Union[Any, PyonirFile], cls: Union['BaseSchema', UnwrappedType, type]) -> object:
     from ..schemas.schema_base import PyonirSchema
     from ..utils import get_attr, set_attr
     from ..core.parser import PyonirFile
@@ -554,13 +570,12 @@ def dto_mapper(input_value: Union[Any, PyonirFile], cls: Union['BaseSchema', Unw
         # assign primary fields
         processed = set()
 
-        cls_args = {}
+        cls_args = {"_skip_coerce":True} if unwrapped_type.is_schema else {}
         field_hints: tuple[UnwrappedType] = unwrapped_type.args
         alias_keymap = unwrapped_type.base.__alias__ if hasattr(unwrapped_type.base, '__alias__') else {}
         is_frozen = unwrapped_type.base.__frozen__ if hasattr(unwrapped_type.base, '__frozen__') else False
 
         # normalize data source
-        # file_pkv = get_attr(input_value, f'data.{PK_ATTR}') or None
         nested_key = getattr(cls, '__nested_field__', None)
         nested_data = get_attr(input_value, nested_key) if nested_key else {}
         data = get_attr(input_value, 'data') or {}

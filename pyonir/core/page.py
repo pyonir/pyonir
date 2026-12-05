@@ -50,7 +50,7 @@ class PyonirPage:
 
     @property
     def subcategory(self):
-        return self._subcategories[0]
+        return self._subcategories[0] if self._subcategories else None
 
     @staticmethod
     def parse_taxonomy(path: str) -> Tuple[str, List[str]]:

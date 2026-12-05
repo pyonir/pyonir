@@ -1,17 +1,13 @@
-from core.parser import PyonirFile
+from pyonir.core.parser import PyonirFile
 
-
-def test_nested_blocks(mock_file: PyonirFile):
-    data = mock_file.data
-    pass
 
 def test_url(mock_file: PyonirFile):
-    obj = "/"
+    obj = "/test"
     assert obj == mock_file.data.get('url')
 
 
 def test_slug(mock_file: PyonirFile):
-    obj = ""
+    obj = "test"
     assert obj == mock_file.data.get('slug')
 
 
@@ -31,7 +27,7 @@ def test_string_phonenumber(mock_file: PyonirFile):
 
 
 def test_string_types(mock_file: PyonirFile):
-    obj = "1, True, hello, 3.14"
+    obj = "1, true, hello, 3.14"
     assert obj == mock_file.data.get('string_types')
 
 

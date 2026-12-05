@@ -54,7 +54,6 @@ class FileStatuses(str):
 class LookupFileReference:
     table: str
     filename: str
-    value: str
     app_ctx: AppCtx | None = None
     lookup_field: str | None = None
     _prefix: str = LOOKUP_DATA_PREFIX
@@ -98,7 +97,7 @@ class LookupFileReference:
 
         return path
 
-    def resolve(self, app_ctx: AppCtx | None = None):
+    def resolve(self, app_ctx: AppCtx | None = None, skip_params: bool = False):
         from ..utils import get_attr, import_module
         from ..core.query import CollectionQuery, Graphiti, QueryOptions
         from ..services.media_repository import PyonirMedia
@@ -144,7 +143,7 @@ class LookupFileReference:
         else:
             _data = PyonirFile.from_cache(str(filepath), app_ctx=app_ctx, model=model)
             if model: _data = _data.to_schema()
-        res = get_attr(_data, self._hash_params) or _data
+        res = _data if skip_params else get_attr(_data, self._hash_params) or _data
         return res
 
     def _resolve_path(self) -> Path | None:
@@ -185,7 +184,6 @@ class LookupFileReference:
         prefixes = (LOOKUP_DATA_PREFIX, LOOKUP_DIR_PREFIX)
         parts = urlsplit(value)
 
-
         prefix, sep, relative_path = parts.path.partition("/")
 
         if not sep or prefix not in prefixes:
@@ -219,7 +217,6 @@ class LookupFileReference:
             table=table,
             filename=path.name,
             lookup_field=lookup_field,
-            value=value,
             app_ctx=app_ctx,
             _prefix=prefix,
             _query_params=dict(
@@ -332,7 +329,7 @@ class PyonirFile:
         self.deserializer()
         # Post-processing
         self.extend_data()
-        # self.apply_renderer()
+        self.apply_renderer()
         file_cache.add(self)
 
     @classmethod
@@ -484,27 +481,27 @@ class PyonirFile:
             schema = PyonirPage
         return dto_mapper(self, schema or self.schema) if (schema or self.schema and self.data) else self.data
 
-    def to_named_tuple(self):
-        """Returns a tuple representation of the file data"""
-        from collections import namedtuple
-
-        file_keys = [
-            *self.data.keys(),
-            "file_name",
-            "file_ext",
-            "file_path",
-            "file_dirpath",
-            "file_dirname",
-        ]
-        PageTuple = namedtuple("PageTuple", file_keys)
-        return PageTuple(
-            **self.data,
-            file_name=self.file_name,
-            file_ext=self.file_ext,
-            file_path=self.file_path,
-            file_dirpath=self.file_dirpath,
-            file_dirname=self.file_dirname,
-        )
+    # def to_named_tuple(self):
+    #     """Returns a tuple representation of the file data"""
+    #     from collections import namedtuple
+    #
+    #     file_keys = [
+    #         *self.data.keys(),
+    #         "file_name",
+    #         "file_ext",
+    #         "file_path",
+    #         "file_dirpath",
+    #         "file_dirname",
+    #     ]
+    #     PageTuple = namedtuple("PageTuple", file_keys)
+    #     return PageTuple(
+    #         **self.data,
+    #         file_name=self.file_name,
+    #         file_ext=self.file_ext,
+    #         file_path=self.file_path,
+    #         file_dirpath=self.file_dirpath,
+    #         file_dirname=self.file_dirname,
+    #     )
 
     def to_dict(self, **kwargs):
         """Returns a dictionary representation of the file data"""
@@ -513,8 +510,8 @@ class PyonirFile:
 
     def render_html(self, req) -> str:
         """Renders and html output"""
-        page = self.to_schema()
         app_ctx = req.ctx_app
+        page = self.to_schema()
         app_ctx.apply_globals({"prevNext": self.prev_next, "page": page, "request": req})
         self.apply_renderer(req.file_route_renderers)
         html = app_ctx.template_environment.get_template(page.template).render()

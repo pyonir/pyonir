@@ -1,8 +1,9 @@
 """SQLAlchemy Core SQL compiler for normalized schema classes (SQLAlchemy 2.x)."""
-
+from __future__ import annotations
 import inspect
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Type
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -30,14 +31,26 @@ DIALECTS = {
 }
 
 
-def groups(items=()):
-    """Normalize ['email', ('tenant', 'name')] to grouped column tuples."""
+def groups(items=(), *, columns=None):
+    """Normalize individual and composite column groups."""
+
     if isinstance(items, str):
-        items = [items]
-    return tuple(dict.fromkeys(
-        (item,) if isinstance(item, str) else tuple(item)
-        for item in (items or ())
-    ))
+        items = (items,)
+
+    result = {}
+    allowed = None if columns is None else set(columns)
+    for item in items or ():
+        group = (item,) if isinstance(item, str) else tuple(item)
+        if not group:
+            raise ValueError("Column group cannot be empty")
+        if any(not isinstance(c, str) or not c for c in group):
+            raise TypeError("Invalid column name")
+        if len(group) != len(set(group)):
+            raise ValueError(f"Repeated columns: {group}")
+        if allowed is not None and (unknown := set(group) - allowed):
+            raise ValueError(f"Unknown columns: {unknown}")
+        result[group] = None
+    return tuple(result)
 
 
 class SQLGenerator:
@@ -47,40 +60,27 @@ class SQLGenerator:
             "uq": "uq_%(table_name)s_%(column_0_N_name)s",
             "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
         })
-        self._models = {}
 
-    @staticmethod
-    def name(model):
-        return getattr(model, "_table_name", None) or getattr(model, "__table_name__", None)
+    def unique_constraints(self, model: Type[PyonirSchema]) -> tuple[tuple[str, ...], ...]:
+        """Return unique constraint column groups."""
+        from sqlalchemy import UniqueConstraint
 
-    @staticmethod
-    def columns(model):
-        return [c for c in model._table_columns if not getattr(c, "is_private", False)]
+        table = self.table(model)
 
-    @staticmethod
-    def primary_keys(model):
-        pk = getattr(model, "_pk_columns", None) or getattr(model, "__primary_key__", None)
-        if pk:
-            return (pk,) if isinstance(pk, str) else tuple(pk)
-        return tuple(c.column_name for c in SQLGenerator.columns(model)
-                     if getattr(c, "is_pk", False)) or ("id",)
+        return tuple(
+            dict.fromkeys(
+                tuple(column.name for column in constraint.columns)
+                for constraint in table.constraints
+                if isinstance(constraint, UniqueConstraint)
+            )
+        )
 
-    @staticmethod
-    def sql_type(col):
-        override = getattr(col, "column_type", None)
-        if override is not None:
-            return override
-        try:
-            return TYPES[col.base]
-        except (KeyError, TypeError):
-            raise TypeError(f"No SQL type for {col.column_name!r}: {col.base!r}") from None
-
-    def table(self, model):
-        name = self.name(model)
+    def table(self, model: PyonirSchema):
+        name = model.table_name()
         if not name:
-            raise ValueError(f"{model.__name__}: table name is missing")
+            raise ValueError(f"{getattr(model, '__name__', type(model).__name__)}: table name is missing")
         if name in self.metadata.tables:
-            if self._models[name] is not model:
+            if self.metadata.tables[name].info["model"] is not model:
                 raise ValueError(f"Duplicate table name: {name!r}")
             return self.metadata.tables[name]
 
@@ -129,16 +129,13 @@ class SQLGenerator:
 
             columns.append(sa.Column(key, sql_type, *([fk] if fk else []), **options))
 
-        uniques = list(groups(getattr(model, "_unique_keys", ())))
-        uniques += [(c.column_name,) for c in fields
-                    if getattr(c, "unique", False) and (c.column_name,) not in uniques]
-        constraints = [sa.UniqueConstraint(*keys) for keys in uniques]
-        table = sa.Table(name, self.metadata, *columns, *constraints)
-        self._models[name] = model
-
-        indexes = list(groups(getattr(model, "_index_column", ())))
-        indexes += [(c.column_name,) for c in fields
-                    if getattr(c, "index", False) and (c.column_name,) not in indexes]
+        constraints = [
+            sa.UniqueConstraint(*keys)
+            for keys in self._column_groups(model, "_unique_keys", "unique", fields)
+        ]
+        indexes = self._column_groups(model, "_index_column", "index", fields)
+        table = sa.Table(name, self.metadata, *columns, *constraints,
+                         info={"model": model})
         for keys in indexes:
             sa.Index(f"ix_{name}_{'_'.join(keys)}", *(table.c[k] for k in keys))
 
@@ -148,29 +145,201 @@ class SQLGenerator:
 
     def create_sql(self, model, dialect="sqlite"):
         table = self.table(model)
-        d = DIALECTS[dialect][0]()
         ddl = [CreateTable(table, if_not_exists=True)]
         # MySQL does not support IF NOT EXISTS on CREATE INDEX.
         ddl.extend(CreateIndex(idx, if_not_exists=(dialect != "mysql"))
                    for idx in sorted(table.indexes, key=lambda x: x.name))
-        return [str(stmt.compile(dialect=d)) for stmt in ddl]
+        return [self.compile(stmt, dialect) for stmt in ddl]
+
+
+    def insert(self, model, *, dialect="sqlite", insert_cols=None,
+               ignore_conflicts=False, returning_cols=None):
+        stmt, table, _ = self._insert(model, dialect, insert_cols)
+        if ignore_conflicts:
+            stmt = self._ignore_conflict(stmt, dialect)
+        return self._returning(stmt, table, dialect, returning_cols)
+
+    def upsert(self, model, *, dialect="sqlite", insert_cols=None, conflict_cols=None, update_cols=None, toggle_cols=(), returning_cols=None,):
+        """Build an UPSERT using the resolved conflict target."""
+
+        stmt, table, inserted = self._insert(
+            model, dialect, insert_cols
+        )
+
+        target = self.resolve_conflict_target(
+            model=model,
+            table=table,
+            inserted=inserted,
+            conflict_cols=conflict_cols,
+        )
+
+        update = (
+            list(update_cols)
+            if update_cols is not None
+            else [
+                c for c in inserted
+                if not table.c[c].primary_key
+                and c not in target
+            ]
+        )
+
+        if not set(update).issubset(inserted):
+            raise ValueError(
+                "Update columns must be included in the insert"
+            )
+
+        if any(table.c[c].primary_key for c in update):
+            raise ValueError(
+                "Cannot update primary-key columns"
+            )
+
+        if not set(toggle_cols).issubset(update):
+            raise ValueError(
+                "Toggle columns must be updatable"
+            )
+
+        if any(
+            not isinstance(table.c[c].type, sa.Integer)
+            for c in toggle_cols
+        ):
+            raise TypeError(
+                "Toggle columns must be integer columns"
+            )
+
+        incoming = (
+            stmt.inserted
+            if dialect == "mysql"
+            else stmt.excluded
+        )
+
+        changes = {
+            c: (
+                1 - table.c[c]
+                if c in toggle_cols
+                else incoming[c]
+            )
+            for c in update
+        }
+
+        # Return the existing record's primary key on conflict.
+        if not changes and returning_cols and dialect != "mysql":
+            key = target[0]
+            changes[key] = table.c[key]
+
+        if not changes:
+            stmt = self._ignore_conflict(stmt, dialect, target)
+
+        elif dialect == "mysql":
+            stmt = stmt.on_duplicate_key_update(changes)
+
+        else:
+            stmt = stmt.on_conflict_do_update(
+                index_elements=target,
+                set_=changes,
+            )
+
+        return self._returning(
+            stmt, table, dialect, returning_cols
+        )
 
     def _insert(self, model, dialect, insert_cols=None):
         table = self.table(model)
         if insert_cols is None:
-            pk = list(table.primary_key)
             insert_cols = [
                 c.name for c in table.columns
                 if c.default is None and c.server_default is None
-                and not (len(pk) == 1 and c.primary_key
-                         and isinstance(c.type, sa.Integer)
-                         and c.autoincrement is not False)
+                and c is not table.autoincrement_column
             ]
+        insert_cols = list(insert_cols)
         for key in insert_cols:
             if key not in table.c:
                 raise ValueError(f"Unknown insert column: {key}")
         stmt = DIALECTS[dialect][1](table).values({key: sa.bindparam(key) for key in insert_cols})
-        return stmt, table, list(insert_cols)
+        return stmt, table, insert_cols
+
+
+
+    @staticmethod
+    def name(model):
+        return getattr(model, "_table_name", None)
+
+    @staticmethod
+    def columns(model: 'PyonirSchema'):
+        return [c for c in model.table_columns() if not getattr(c, "is_private", False)]
+
+    @staticmethod
+    def primary_keys(model):
+        pk = getattr(model, "_pk_columns", None)
+        if pk:
+            return (pk,) if isinstance(pk, str) else tuple(pk)
+        return tuple(c.column_name for c in SQLGenerator.columns(model)
+                     if getattr(c, "is_pk", False)) or ("id",)
+
+    @staticmethod
+    def _column_groups(model, attribute, flag, fields=None):
+        fields = SQLGenerator.columns(model) if fields is None else fields
+        declared = groups(getattr(model, attribute, ()))
+        annotated = (c.column_name for c in fields if getattr(c, flag, False))
+        return groups((*declared, *annotated),
+                      columns=(c.column_name for c in fields))
+
+    @staticmethod
+    def unique_keys(model):
+        return SQLGenerator._column_groups(model, "_unique_keys", "unique")
+
+    @staticmethod
+    def sql_type(col):
+        override = getattr(col, "column_type", None)
+        if override is not None:
+            return override
+        try:
+            return TYPES[col.base]
+        except (KeyError, TypeError):
+            raise TypeError(f"No SQL type for {col.column_name!r}: {col.base!r}") from None
+
+    @staticmethod
+    def resolve_conflict_target(model: PyonirSchema, table, inserted, conflict_cols=None) -> list[str]:
+        """Resolve and validate an UPSERT conflict target."""
+
+        primary_keys = [c.name for c in table.primary_key]
+        lookup_key = model.lookup_key()
+
+        if conflict_cols is not None:
+            target = (
+                [conflict_cols]
+                if isinstance(conflict_cols, str)
+                else list(conflict_cols)
+            )
+        elif lookup_key in inserted:
+            target = [lookup_key]
+        else:
+            target = primary_keys
+
+        if not target or any(
+            not isinstance(c, str) for c in target
+        ):
+            raise ValueError(
+                "Conflict target must contain column names"
+            )
+
+        if len(target) != len(set(target)):
+            raise ValueError("Duplicate conflict columns")
+
+        valid_targets = {
+            frozenset(primary_keys),
+            *(
+                frozenset(c.name for c in constraint.columns)
+                for constraint in table.constraints
+                if isinstance(constraint, sa.UniqueConstraint)
+            ),
+        }
+
+        if frozenset(target) not in valid_targets:
+            raise ValueError(
+                f"Invalid conflict target for {table.name}: {target}"
+            )
+
+        return target
 
     @staticmethod
     def _returning(stmt, table, dialect, returning_cols):
@@ -180,43 +349,11 @@ class SQLGenerator:
             raise NotImplementedError("MySQL INSERT RETURNING is unsupported")
         return stmt.returning(*(table.c[key] for key in returning_cols)) if returning_cols else stmt
 
-    def insert(self, model, *, dialect="sqlite", insert_cols=None,
-               ignore_conflicts=False, returning_cols=None):
-        stmt, table, _ = self._insert(model, dialect, insert_cols)
-        if ignore_conflicts:
-            stmt = (stmt.prefix_with("IGNORE") if dialect == "mysql"
-                    else stmt.on_conflict_do_nothing())
-        return self._returning(stmt, table, dialect, returning_cols)
-
-    def upsert(self, model, *, dialect="sqlite", insert_cols=None,
-               conflict_cols=None, update_cols=None, toggle_cols=(), returning_cols=None):
-        stmt, table, inserted = self._insert(model, dialect, insert_cols)
-        target = list(conflict_cols) if conflict_cols is not None else [c.name for c in table.primary_key]
-        defaults = getattr(model, "_mutable_columns", None)
-        update = (list(update_cols) if update_cols is not None
-                  else list(defaults) if defaults is not None
-                  else [c for c in inserted if not table.c[c].primary_key and c not in target])
-
-        if not set(update).issubset(inserted):
-            raise ValueError("Update columns must be included in the insert")
-        if any(table.c[c].primary_key for c in update):
-            raise ValueError("Cannot update primary-key columns")
-        if not set(toggle_cols).issubset(update):
-            raise ValueError("Toggle columns must be updatable")
-        if any(not isinstance(table.c[c].type, sa.Integer) for c in toggle_cols):
-            raise TypeError("Toggle columns must be integer columns")
-
-        incoming = stmt.inserted if dialect == "mysql" else stmt.excluded
-        changes = {c: (1 - table.c[c] if c in toggle_cols else incoming[c]) for c in update}
-
+    @staticmethod
+    def _ignore_conflict(stmt, dialect, target=None):
         if dialect == "mysql":
-            # MySQL has no conflict-target selection; any UNIQUE/PK conflict triggers UPDATE.
-            stmt = stmt.on_duplicate_key_update(changes) if changes else stmt.prefix_with("IGNORE")
-        elif changes:
-            stmt = stmt.on_conflict_do_update(index_elements=target, set_=changes)
-        else:
-            stmt = stmt.on_conflict_do_nothing(index_elements=target)
-        return self._returning(stmt, table, dialect, returning_cols)
+            return stmt.prefix_with("IGNORE")
+        return stmt.on_conflict_do_nothing(index_elements=target)
 
     @staticmethod
     def compile(stmt, dialect="sqlite"):

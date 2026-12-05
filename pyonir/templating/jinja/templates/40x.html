@@ -1,0 +1,47 @@
+{% extends 'pages.html' %}
+{% block content %}
+    <div id="pyonir-error-page">
+
+<h1 class="error-code">{{ status }}</h1>
+
+<p class="error-message">
+    Oops, something went wrong.<br>
+    Sorry, we couldn't find your page.
+</p>
+
+<a href="/" class="back-btn">
+    <svg width="24" height="24"
+         viewBox="0 0 24 24"
+         fill="none"
+         aria-hidden="true">
+        <path d="M15 5L8 12L15 19"
+              stroke="currentColor"
+              stroke-width="3"
+              stroke-linecap="round"
+              stroke-linejoin="round"/>
+    </svg>
+
+    Back to Home
+</a>
+ </div>
+    <style>
+    #pyonir-error-page {
+        text-align: center;
+        .error-code {
+            font-size: 3.6rem;
+        }
+        a.back-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0px;
+            padding: 1rem;
+            background-color: #0091b3;
+            color: #ffffff;
+            font-weight: 600;
+            text-decoration: none;
+            border-radius: 50px;
+        }
+    }
+    </style>
+{% endblock %}

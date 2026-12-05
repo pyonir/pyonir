@@ -518,7 +518,10 @@ class PyonirASGIRequest(Generic[AppT]):
             self.path_params = dict_to_class(virt_path_params)
         ctx_virtual_file.is_virtual_catchall_route = (target_path == '*')
         wildcard_params = ctx_virtual_file.data.get('*', {}) if not ctx_virtual_file.is_virtual_catchall_route else {}
-        ctx_virtual_file.data = {**wildcard_params, **ctx_virtual_file.data.get(target_path, {})}
+        ctx_virtual_file.data = {
+            "url": str(self.url), "slug": self.slug,
+            **wildcard_params,
+            **ctx_virtual_file.data.get(target_path, {})}
         ctx_virtual_file.retry_virtual(target_path)
 
         self.process_file_annotations(ctx_virtual_file.data)

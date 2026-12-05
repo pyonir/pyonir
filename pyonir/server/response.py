@@ -108,10 +108,6 @@ class PyonirASGIResponse:
                 if not is_valid:
                     self.status = ResponseStatus.NOT_FOUND
 
-            self.request.ctx_app.apply_globals({"status": self.status, "prevNext": route_file.prev_next})
-            route_file.apply_renderer(self.request.file_route_renderers)
-
-
         if self.content_type == ResponseContentType.SSE:
             from starlette.responses import StreamingResponse
             self.content = StreamingResponse(content=self.content, media_type=str(self.content_type))
@@ -119,9 +115,7 @@ class PyonirASGIResponse:
 
         if self.content_type == ResponseContentType.HTML:
             if self.status == ResponseStatus.NOT_FOUND:
-                route_file.data = {
-                    "content": f"<h1>Oops. {self.request.slug} not found.</h1><a href='/'>Return home</a>"
-                }
+                route_file.data.update({"template": "40x.html"})
 
             self.content = route_file.render_html(self.request)
 

@@ -28,7 +28,7 @@ from sqlalchemy.dialects import sqlite
 
 from ..core.query import query_fs
 from ..core.mappers import dto_mapper, UnwrappedType
-from ..schemas.schema_base import PyonirSchema
+from ..schemas import PyonirSchema
 from ..schemas.sql_generator import SQLGenerator
 from ..utils import create_file
 
@@ -48,67 +48,13 @@ class Driver(StrEnum):
 class DatabaseConfig:
     """Configuration settings for database connections."""
 
-    name: str
-    """Logical name for the database."""
-
-    url: str
-    """Database connection path or URL.
-
-    For PostgreSQL and MySQL, this is the database name.
-    For SQLite, this is the database file path.
-
-    Examples:
-        "app_prod"        # PostgreSQL / MySQL database
-        "app_dev"         # PostgreSQL / MySQL database
-        "data/app.db"     # SQLite file path
-    """
-
-    host: str
-    """Database server directory path or hostname or IP address.
-
-    Required for networked databases such as PostgreSQL and MySQL.
-    Ignored when using SQLite.
-
-    Examples:
-        "localhost"
-        "127.0.0.1"
-        "/path/to/sqlite/dbfile"
-        "db.internal"
-    """
-
+    name: str | None
+    url: str | None
+    host: str | None
     port: int | None
-    """Port number used to connect to the database server.
-
-    Common default ports:
-        5432  # PostgreSQL
-        3306  # MySQL
-
-    Ignored when using SQLite.
-    """
-
     username: str | None
-    """Username for database authentication.
-
-    Required for PostgreSQL and MySQL.
-    Not used for SQLite connections.
-    """
-
     password: str | None
-    """Password for database authentication.
-
-    Required for PostgreSQL and MySQL.
-    Not used for SQLite connections.
-
-    This value should be provided securely (e.g., environment variables
-    or a secrets manager).
-    """
-
     driver: Driver = Driver.FILE_SYSTEM
-    """Database backend / driver identifier.
-
-    Used to determine which database engine to connect to and how to build
-    the connection URL.
-    """
 
 
 class PyonirDBQuery:
@@ -609,10 +555,7 @@ class PyonirDatabaseService:
         self.connection: sqlite3.Connection | None = None
         self._query: PyonirDBQuery | None = None
         self._datastore_dirpath: str = ""
-        self._dbconfig = dto_mapper(
-            db_env_configs,
-            DatabaseConfig,
-        )
+        self._dbconfig =  dto_mapper(db_env_configs, DatabaseConfig)
 
         self._schemas = set()
         self._parent_db: PyonirDatabaseService | None = None

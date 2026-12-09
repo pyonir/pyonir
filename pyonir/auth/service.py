@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from ..schemas.column_types import unique, index, fk
-from ..schemas.schema_base import PyonirSchema, PyonirDTO
+from ..schemas import PyonirSchema, PyonirDTO
 
 
 class PermissionLevel(str):
@@ -101,7 +101,7 @@ class AuthProvider(StrEnum):
     GITHUB = "github"
 
 @dataclass
-class PyonirAuthUser(PyonirDTO, file_name="account.json"):
+class PyonirAuthUser(PyonirSchema, file_name="account.json"):
     """Represents a user identity used by Pyonir's security system."""
 
     uid: index[str]
@@ -122,7 +122,7 @@ class PyonirAuthUser(PyonirDTO, file_name="account.json"):
     @property
     def account_dirpath(self) -> Path:
         """Relative path to user personal directory"""
-        _path = self.pyonir_app.datastore_dirpath / self._table_name / self.uid
+        _path = self.pyonir_app.datastore_dirpath / self.table_name() / self.uid
         return _path
 
     @property

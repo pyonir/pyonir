@@ -1,36 +1,152 @@
 from __future__ import annotations
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import ClassVar, Any, dataclass_transform
+from typing import ClassVar, Any
 
-from ..core.context import get_current_app
-from ..types import PyonirProtocol
+from pyonir.core.mappers import UnwrappedType
+from pyonir.types import PyonirProtocol
 
 PK_ATTR: str = "__pk__"
+MISSING = object()
 
-@dataclass_transform(kw_only_default=True)
-class PyonirDTO:
+@dataclass(frozen=True)
+class PyonirMetaConfig:
+    coerce: bool = True
+    """Modifies input into annotated field type"""
+    strict: bool = False
+    """Field value must match annotated type"""
+
+class PyonirMeta(type):
+
+    __meta_config__: PyonirMetaConfig = PyonirMetaConfig()
+
+    def __new__(mcls, name, bases, namespace, *, coerce=None, strict=None, **kwargs):
+        cls = super().__new__(mcls, name, bases, namespace, **kwargs)
+
+        config = cls.__meta_config__
+
+        cls.__meta_config__ = replace(
+            config,
+            coerce=config.coerce if coerce is None else coerce,
+            strict=config.strict if strict is None else strict,
+        )
+
+        return cls
+
+    def __call__(cls, *args, **kwargs):
+
+        args, kwargs, extra_kwargs = cls.normalize_constructor_args(cls, *args, **kwargs)
+
+        instance = super().__call__(*args, **kwargs)
+        for name, value in extra_kwargs.items():
+            setattr(instance, name, value)
+        return instance
+
+    @staticmethod
+    def normalize_constructor_args(schema, *args, **kwargs) -> tuple[tuple, dict, dict]:
+        """Normalize constructor arguments before instance initialization.
+
+        Bind positional and keyword arguments to the target class's constructor
+        signature, coerce and validate supplied field values according to the
+        class configuration, and resolve omitted Pyonir-managed default factories.
+
+        Preserve the author's constructor signature, argument requirements,
+        native defaults, and dataclass configuration.
+
+        Returns:
+            A tuple containing the normalized positional and keyword arguments.
+
+        Raises:
+            TypeError: If argument binding or field type validation fails.
+        """
+        from inspect import Parameter
+        config = schema.__meta_config__
+        sig = UnwrappedType.constructor_signature(schema)
+        field_columns: list[UnwrappedType] = schema.fields()
+        field_names = UnwrappedType.field_lookup(schema)
+        if not args and not kwargs and not field_columns:
+            sig.bind(None)
+            return (), {}, {}
+
+        _args = []
+        _kwargs = {}
+        _extra_kwargs = {}
+        _max = len(args)
+        _default_param = Parameter("missing", kind=Parameter.VAR_KEYWORD)
+        indx = -1
+        coerce_mode = config.coerce or config.strict
+        enforce_type = config.strict
+        for field in field_columns:
+            name = field.column_name
+            param = sig.parameters.get(name) or _default_param
+            _value = kwargs.get(name, MISSING)
+            if field.is_generated and _value is MISSING: continue
+            if not field.is_generated:
+                indx+=1
+                if _value is MISSING:
+                    _value = (args[indx] if args and indx<_max else MISSING)
+                if field.optional and _value is MISSING:
+                    _value = field.default_value
+            if _value is MISSING:
+                if enforce_type:
+                    raise TypeError(
+                        f"{schema.__name__}() missing required field: {name!r}"
+                    )
+                continue
+            value = field.coerce_value(_value, enforce_type=enforce_type) if coerce_mode else _value
+
+            if param.kind in (Parameter.VAR_POSITIONAL, Parameter.POSITIONAL_ONLY, Parameter.POSITIONAL_OR_KEYWORD):
+                _args.append(value)
+            elif param.kind in (Parameter.VAR_KEYWORD, Parameter.KEYWORD_ONLY):
+                if field.is_generated:
+                    _extra_kwargs[name] = value
+                else:
+                    _kwargs[name] = value
+
+        _extra_kwargs.update({
+            name: value
+            for name, value in kwargs.items()
+            if name not in field_names
+            and name not in sig.parameters
+        })
+        bound = sig.bind(None, *_args, **_kwargs)
+
+        return bound.args[1:], bound.kwargs, _extra_kwargs
+
+class PyonirDTO(metaclass=PyonirMeta):
     _pyonir_app: PyonirProtocol | None = None
     """pyonir application"""
+    _fields: ClassVar[tuple[UnwrappedType, ...] | None] = ()
     _file_directory: ClassVar[tuple[str, ...]] = ()
     _file_name: str | None = None
     _file_path: Path | None = None
     """absolute file path to write schema instance on disk"""
 
-    def __init_subclass__(cls,*, file_name: str|None = None, **kwargs):
+    def __init_subclass__(cls,*,
+                          coerce: bool | None = None,
+                          strict: bool | None = None,
+                          file_name: str|None = None, **kwargs):
         super().__init_subclass__(**kwargs)
         cls._file_name = file_name
+        cls._fields = None
+
+    def __init__(self, *args, **data):
+        for field in self.fields():
+            name = field.column_name
+            value = data[name] if name in data else None
+            setattr(self, name, value)
 
     @property
     def file_path(self): return self._file_path
 
     @property
     def pyonir_app(self) -> PyonirProtocol:
+        from ..core.context import get_current_app
         if self._pyonir_app is not None:
             return self._pyonir_app
-
         return get_current_app()
 
-    def set_app(self, app: "Pyonir") -> None:
+    def set_app(self, app: PyonirProtocol) -> None:
         self._pyonir_app = app
 
     def set_file_path(self, file_path: str | Path):
@@ -43,6 +159,12 @@ class PyonirDTO:
         """Serialize the user, excluding sensitive fields by default."""
         from ..utils import to_dict
         return to_dict(self, **kwargs)
+
+    @classmethod
+    def fields(cls):
+        if cls._fields is None:
+            cls._fields = UnwrappedType.normalize_types(cls)
+        return cls._fields
 
     @classmethod
     def from_file(cls, file_path: str, app_ctx=None) -> 'PyonirDTO':
@@ -62,49 +184,33 @@ class PyonirDTO:
             return base64.urlsafe_b64encode(hkeys).decode()[:9]
         return uuid.uuid4().hex
 
-@dataclass_transform(kw_only_default=True)
+
 class PyonirSchema(PyonirDTO):
 
     _table_name: str | None = None
     """schema table name"""
-    _table_columns: list[UnwrappedType] = []
     _fk_columns: list[UnwrappedType] = []
     _unique_keys: list[tuple[str, ...]] | None = []
-    _pk_columns: tuple[str] = ()
+    _pk_columns: tuple[str, ...] = ()
     _pk_column: str = "id"
     _index_column: list[str] | None = None
     _sqla_table = None
 
-    def __init__(self, *, _skip_coerce: bool = False, _disable_type_checker: bool = False, **data):
+    def __init__(self, *args, **data):
         pkv = data.pop(PK_ATTR, None)
-
-        for column in self.table_columns():
-            if column.is_private:
-                continue
-
-            name = column.column_name
-            value = data.get(name)
-
-            if value is None and not column.is_empty:
-                value = column.default_value
-            elif name not in data:
-                continue
-
-            if not _skip_coerce:
-                value = column.coerce_value(value, enforce_type=not _disable_type_checker,)
-
-            setattr(self, name, value)
-
+        super().__init__(**data)
         if pkv is not None:
             self.set_primary_key(pkv)
 
-    def __init_subclass__(cls,*, table_name: str|None = None, lookup_key: str|None = None,
-                          unique: list[tuple[str, ...] | str] | None = None, **kwargs):
+    def __init_subclass__(cls,*,
+                        table_name: str|None = None,
+                        lookup_key: str|None = None,
+                        unique: list[tuple[str, ...] | str] | None = None,
+                        **kwargs):
+
         super().__init_subclass__(**kwargs)
         from .column_types import PyonirForeignKeyConstraint, PyonirUniqueConstraint, PyonirIndexConstraint, PyonirPrimaryKeyConstraint
-        from pyonir.core.mappers import UnwrappedType
         cls._lookup_key = lookup_key
-        cls._table_columns = UnwrappedType.normalize_types(cls)
         cls.assign_pk_id_column()
         cls.assign_lookup_key_constraint()
         cls._table_name =  table_name or cls.__dict__.get("_table_name") or cls.__name__.lower()
@@ -116,7 +222,7 @@ class PyonirSchema(PyonirDTO):
         indexes = []
         primary_keys = []
 
-        for column in cls._table_columns:
+        for column in cls.table_columns():
             if column.column_name == cls._lookup_key:
                 unique_keys[(column.column_name,)] = None
 
@@ -140,7 +246,7 @@ class PyonirSchema(PyonirDTO):
         cls._unique_keys = list(unique_keys)
         cls._index_column = indexes
         cls._fk_columns = fk_columns
-        cls._pk_columns = tuple(primary_keys or ['id'])
+        cls._pk_columns = tuple(primary_keys)
         cls._pk_column = "_".join(cls._pk_columns).lower()
 
         if cls._lookup_key:
@@ -149,8 +255,6 @@ class PyonirSchema(PyonirDTO):
                     f"Lookup field {cls._lookup_key!r} "
                     "must be individually unique"
                 )
-
-
 
     @classmethod
     def fks(cls):
@@ -177,9 +281,9 @@ class PyonirSchema(PyonirDTO):
         return cls._pk_columns
 
     @classmethod
-    def table_columns(cls):
+    def table_columns(cls) -> tuple[UnwrappedType, ...]:
         """Return all registered table columns."""
-        return cls._table_columns
+        return cls.fields()
 
     @classmethod
     def table_name(cls):
@@ -232,7 +336,7 @@ class PyonirSchema(PyonirDTO):
         from .column_types import pk, PyonirPrimaryKeyConstraint
         from pyonir.core.mappers import UnwrappedType
 
-        columns = cls._table_columns
+        columns = cls.table_columns()
 
         if any(
             isinstance(constraint, PyonirPrimaryKeyConstraint)
@@ -246,15 +350,9 @@ class PyonirSchema(PyonirDTO):
                 f"{cls.__name__}.id exists but is not a primary key"
             )
 
-        cls.__annotations__ = {
-            "id": pk[int | None],
-            **cls.__dict__.get("__annotations__", {}),
-        }
-
-        cls.id = None
-        id_table_column = UnwrappedType.from_type(tp=pk[int | None], column_name="id")
-        id_table_column.is_generated = True
-        cls._table_columns.insert(0, id_table_column)
+        id_column = UnwrappedType.from_type(tp=pk[int | None], column_name="id")
+        id_column.is_generated = True
+        cls._fields = (id_column,) + cls._fields
 
     def primary_key(self) -> tuple[str, ...]:
         """returns the primary key field value"""
@@ -340,11 +438,11 @@ class PyonirSchema(PyonirDTO):
             filename = f"{self._storage_key(*values)}.json"
 
         return root / filename
-    
+
     def _lookup_table_ref_url(self) -> LookupFileReference | None:
         from ..core.parser import LookupFileReference
         lookup_key = self._lookup_key
-    
+
         if lookup_key is not None:
             value = getattr(self, lookup_key, None)
 

@@ -5,6 +5,7 @@ from collections.abc import Iterable as ABCIterable, Mapping as ABCMapping, Gene
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import IntEnum, StrEnum, EnumType
+from functools import lru_cache
 from types import NoneType, UnionType
 from typing import (
     Annotated,
@@ -14,12 +15,15 @@ from typing import (
     Union,
     get_args,
     get_origin,
-    get_type_hints,
+    get_type_hints, Set,
 )
 
+# from pyonir.schemas.schemas import PyonirSchema
 from pyonir.types.common import AppCtx
+from pyonir.utils import coerce_bool
 
 is_sqlmodel_field = lambda t: callable(getattr(t,'default_factory', None))
+MISSING = object()
 
 @dataclass(kw_only=True)
 class UnwrappedType:
@@ -96,7 +100,7 @@ class UnwrappedType:
 
     @property
     def is_fk(self) -> bool:
-        from ..schemas.schema_base import PyonirSchema
+        from ..schemas import PyonirSchema
         return self._is_fk or issubclass(self.base, PyonirSchema)
 
     @property
@@ -108,34 +112,10 @@ class UnwrappedType:
         if self.is_empty: return None
         return self.default_fn() if self.default_fn else self._default_value
 
-    def verify_type(self, value: Any, enforce_type: bool = False) -> Any:
-
-        value = self.default_value if value is None else value
-        serializable = isinstance(value, str) and value.strip().startswith(("[", "{"))
-        value = json.loads(value) if serializable else value
-        err_msg = f"{self.base} Expected {self.column_name} value type of {self.base}, got {type(value)}"
-        try:
-            if not self.is_empty:
-                return value
-            if is_integer_enum(self.base):
-                return int(value)
-            elif is_string_enum(self.base):
-                return str(value)
-            if enforce_type and not self.optional and value is None:
-                raise ValueError(err_msg)
-            if enforce_type and not self.is_union and not isinstance(value, self.base):
-                raise TypeError(err_msg)
-            return value
-        except Exception as e:
-            raise
-
     def coerce_value(self, value: Any, enforce_type: bool = False, skip_coerce: bool = False) -> Any:
         from ..utils import deserialize_datestr
         from ..schemas import PyonirDTO
 
-        # value = self.verify_type(value, enforce_type=enforce_type)
-        if value is None and self.default_value:
-            return self.default_value
         if skip_coerce: return value
         ft = self.base
         ft_params = self.args
@@ -167,8 +147,12 @@ class UnwrappedType:
                 raise TypeError(f"{self.column_name} Expected type {ft} for value {value}, got {type(value)}")
             if not has_container_type and self.mapper_fn:
                 return self.mapper_fn(value)
+            if self.base is bool and value is not None:
+                return coerce_bool(value)
             return self.base(value) if value is not None else None
 
+        if self.is_graphiti:
+            pass
         if self.is_object:
             if self.is_fk and isinstance(value, str):
                 from ..core.parser import LookupFileReference
@@ -183,11 +167,11 @@ class UnwrappedType:
                         v = json.loads(v)
                     except Exception as e:
                         pass
-                cls_ins: PyonirDTO = dto_mapper(v, self)
-                if is_lfr: cls_ins.set_file_path(lfr.path)
+                cls_ins = dto_mapper(v, self.base)
+                if is_lfr and self.is_schema: cls_ins.set_file_path(lfr.path)
                 return cls_ins
 
-            return value if has_container_type else dto_mapper(value, self)
+            return value #if has_container_type else dto_mapper(value, self.base)
 
         if self.is_mapping:
             if not ft_params and has_container_type: return value
@@ -289,7 +273,7 @@ class UnwrappedType:
     ) -> "UnwrappedType":
 
         from ..core.query import Graphiti
-        from ..schemas.schema_base import PyonirSchema
+        from ..schemas import PyonirSchema
 
         # --- Metadata ---
         tp, constraints = cls.extract_metadata(tp)
@@ -444,26 +428,96 @@ class UnwrappedType:
         cls,
         schema: Type,
         skip_types: list | None = None
-    ) -> list["UnwrappedType"]:
+    ) -> tuple["UnwrappedType", ...]:
         from ..schemas import PyonirSchema, PyonirDTO
+        from typing import ClassVar, get_origin
+
         params = {}
         skip_types = tuple(skip_types or [PyonirSchema, PyonirDTO])
+        empty = inspect.Parameter.empty
+
+        # Discover class-level fields.
         for base in reversed(schema.__mro__):
-            if base in skip_types: continue
-            hints = get_declared_type_hints(base)
-            # hints = get_type_hints(base, include_extras=True)
+            if base in skip_types:
+                continue
 
-            for name, tp in hints.items():
-                if name.startswith("_"): continue
-                default = getattr(base, name, inspect.Parameter.empty)
-                params[name] = cls.from_type(tp, column_name=name, default=default, skip_types=skip_types)
+            for name, tp in get_declared_type_hints(base).items():
+                if name.startswith("_"):
+                    continue
 
-        return list(params.values())
+                if get_origin(tp) is ClassVar:
+                    params.pop(name, None)
+                    continue
+
+                params[name] = (tp, getattr(base, name, empty))
+
+        # Discover constructor-level fields.
+        sig = cls.constructor_signature(schema)
+        hints = get_type_hints(schema.__init__, include_extras=True)
+
+        for name, param in sig.parameters.items():
+            if name == "self" or name.startswith("_"):
+                continue
+
+            if param.kind in (
+                inspect.Parameter.VAR_POSITIONAL,
+                inspect.Parameter.VAR_KEYWORD
+            ):
+                continue
+
+            tp = hints.get(name, param.annotation)
+
+            if tp is empty:
+                continue
+
+            params[name] = (tp, param.default)
+
+        # Normalize each discovered field once.
+        return tuple(
+            cls.from_type(
+                tp,
+                column_name=name,
+                default=default,
+                skip_types=skip_types
+            )
+            for name, (tp, default) in params.items()
+        )
+
 
     def has_constraint(self, constraint_type: type) -> bool:
         return any(
             isinstance(c, constraint_type)
             for c in self.constraints
+        )
+
+    @staticmethod
+    @lru_cache(maxsize=512)
+    def constructor_signature(cls: PyonirSchema) -> inspect.Signature:
+        """Return the cached signature of the target class constructor."""
+        return inspect.signature(cls.__init__)
+
+    @staticmethod
+    @lru_cache(maxsize=512)
+    def field_lookup(schema: PyonirSchema) -> frozenset[str]:
+        """Return a cached lookup of declared field names."""
+        return frozenset(f.column_name for f in schema.fields())
+
+    @staticmethod
+    @lru_cache(maxsize=512)
+    def convert_dto(schema: type) -> type[PyonirDTO]:
+        from ..schemas import PyonirDTO
+
+        if issubclass(schema, PyonirDTO):
+            return schema
+
+        return type(
+            schema.__name__,
+            (schema, PyonirDTO),
+            {
+                "__module__": schema.__module__,
+                "__doc__": schema.__doc__,
+                "__qualname__": schema.__qualname__,
+            }
         )
 
 
@@ -546,8 +600,20 @@ def lookup_fk(value: str, app_ctx: AppCtx | None = None):
             pass
     return value
 
-def dto_mapper(input_value: Union[Any, PyonirFile], cls: Union['BaseSchema', UnwrappedType, type]) -> object:
-    from ..schemas.schema_base import PyonirSchema
+def dto_mapper(input_value: Any, cls: type) -> object:
+    from ..core.parser import PyonirFile
+    from ..core.query import Graphiti
+
+    is_file = isinstance(input_value, PyonirFile)
+    data = input_value.data if is_file else input_value
+    if isinstance(cls, Graphiti):
+        return cls.create(data)
+    dto = UnwrappedType.convert_dto(cls)
+    res = dto(**data)
+    return res
+
+def xdto_mapper(input_value: Union[Any, PyonirFile], cls: Union['BaseSchema', UnwrappedType, type]) -> object:
+    from ..schemas import PyonirSchema
     from ..utils import get_attr, set_attr
     from ..core.parser import PyonirFile
 

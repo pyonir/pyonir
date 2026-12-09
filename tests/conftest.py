@@ -62,8 +62,10 @@ def mock_app():
 
     yield app
 
-    shutil.rmtree(app.datastore_dirpath)
-    shutil.rmtree(app.data_services._migrations_dirpath)
+    if app.datastore_dirpath.exists():
+        shutil.rmtree(app.datastore_dirpath)
+    if app.data_services.migrations_dirpath.exists():
+        shutil.rmtree(app.data_services.migrations_dirpath)
 
 @pytest.fixture(scope="function")
 def mock_db(mock_app, mock_user):

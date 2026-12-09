@@ -475,11 +475,13 @@ class PyonirFile:
 
     def to_schema(self, schema: object = None) -> 'PyonirPage':
         """Returns a schema representation of the file data"""
-        from ..core.mappers import dto_mapper
+        from ..core.mappers import UnwrappedType
         from ..core.page import PyonirPage
         if self.is_page and schema is None:
             schema = PyonirPage
-        return dto_mapper(self, schema or self.schema) if (schema or self.schema and self.data) else self.data
+        res = UnwrappedType.convert_dto(schema or self.schema)
+        return res(**self.data)
+        # return dto_mapper(self, schema or self.schema) if (schema or self.schema and self.data) else self.data
 
     # def to_named_tuple(self):
     #     """Returns a tuple representation of the file data"""

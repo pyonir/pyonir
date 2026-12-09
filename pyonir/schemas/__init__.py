@@ -1,3 +1,3 @@
-from .schema_base import PyonirSchema, PyonirDTO
+from .schemas import PyonirSchema, PyonirDTO
 
 __all__ = ["PyonirSchema", "PyonirDTO"]

@@ -1,7 +1,8 @@
 from __future__ import annotations
+
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import ClassVar, Any
+from typing import Any, ClassVar
 
 from pyonir.core.mappers import UnwrappedType
 from pyonir.types import PyonirProtocol
@@ -167,7 +168,7 @@ class PyonirDTO(metaclass=PyonirMeta):
         return cls._fields
 
     @classmethod
-    def from_file(cls, file_path: str, app_ctx=None) -> 'PyonirDTO':
+    def from_file(cls, file_path: str, app_ctx=None) -> PyonirDTO:
         """Create an instance from a file path."""
         from ..core.parser import PyonirFile
         dto_data_file = PyonirFile(file_path, app_ctx=app_ctx)
@@ -177,7 +178,9 @@ class PyonirDTO(metaclass=PyonirMeta):
 
     @staticmethod
     def generate_uuid(from_string: str = None) -> str:
-        import uuid, base64, hashlib
+        import base64
+        import hashlib
+        import uuid
         if from_string:
             keys = from_string.encode("utf-8")
             hkeys = hashlib.sha256(keys).hexdigest().encode()
@@ -209,7 +212,12 @@ class PyonirSchema(PyonirDTO):
                         **kwargs):
 
         super().__init_subclass__(**kwargs)
-        from .column_types import PyonirForeignKeyConstraint, PyonirUniqueConstraint, PyonirIndexConstraint, PyonirPrimaryKeyConstraint
+        from .column_types import (
+            PyonirForeignKeyConstraint,
+            PyonirIndexConstraint,
+            PyonirPrimaryKeyConstraint,
+            PyonirUniqueConstraint,
+        )
         cls._lookup_key = lookup_key
         cls.assign_pk_id_column()
         cls.assign_lookup_key_constraint()
@@ -306,11 +314,9 @@ class PyonirSchema(PyonirDTO):
         Implementations should be idempotent because this hook may
         execute more than once.
         """
-        pass
 
     @classmethod
     def assign_lookup_key_constraint(cls) -> None:
-        from pyonir.core.mappers import UnwrappedType
         from .column_types import PyonirUniqueConstraint
         if cls._lookup_key is not None:
             for tc in cls.table_columns():
@@ -333,8 +339,9 @@ class PyonirSchema(PyonirDTO):
         Raises:
             ValueError: If an existing id column is not a primary key.
         """
-        from .column_types import pk, PyonirPrimaryKeyConstraint
         from pyonir.core.mappers import UnwrappedType
+
+        from .column_types import PyonirPrimaryKeyConstraint, pk
 
         columns = cls.table_columns()
 

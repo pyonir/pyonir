@@ -1,12 +1,15 @@
 from dataclasses import dataclass
 
-from pyonir.core.mappers import UnwrappedType
-from pyonir.schemas.schemas import PyonirSchema, PyonirDTO
-from .conftest import User
 import pytest
 
+from pyonir.core.mappers import UnwrappedType
+from pyonir.schemas.schemas import PyonirDTO, PyonirSchema
+
+from .conftest import User
+
+
 def test_frozen_schema():
-    from dataclasses import dataclass, FrozenInstanceError
+    from dataclasses import FrozenInstanceError, dataclass
 
     @dataclass(frozen=True)
     class MyUser(PyonirSchema):

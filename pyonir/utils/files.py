@@ -1,6 +1,9 @@
 import json
-import os, re, unicodedata
+import os
+import re
+import unicodedata
 from pathlib import Path
+
 
 def copy_assets(src: str, dst: str, purge: bool = True, ignore: list[str] = None) -> None:
     """Copies files from a source directory into a destination directory with option to purge destination"""
@@ -15,7 +18,7 @@ def copy_assets(src: str, dst: str, purge: bool = True, ignore: list[str] = None
             shutil.copyfile(src, dst)
         if os.path.isdir(src):
             shutil.copytree(src, dst, ignore=ignore_patterns(*ignore, '__pycache__', '*.pyc', 'tmp*', 'node_modules', '.*'))
-    except Exception as e:
+    except Exception:
         raise
 
 def slugify_filename(method_name: str, ext: str | None = None) -> str:

@@ -3,8 +3,9 @@ from __future__ import annotations
 import base64
 from abc import ABC
 from dataclasses import dataclass
-from typing import Any, Optional
 from enum import StrEnum
+from typing import Any
+
 # from pyonir.auth.service import PyonirAuthUser
 
 
@@ -33,7 +34,7 @@ class PasswordHasher(ABC):
         ph = PasswordHasher()
         try:
             return ph.verify(hash=encoded_hash, password=password)
-        except (InvalidHashError, VerifyMismatchError) as e:
+        except (InvalidHashError, VerifyMismatchError):
             return False
 
 
@@ -61,7 +62,7 @@ class TokenService(ABC):
         :param extra_claims: Additional key-value pairs to add directly to the payload.
         """
         import datetime
-        now = datetime.datetime.now(datetime.timezone.utc)
+        now = datetime.datetime.now(datetime.UTC)
         exp_time = exp_time if exp_time is not None else self.MAX_LOCKOUT_TIME
 
         # Calculate expiration timestamp
@@ -87,7 +88,7 @@ class TokenService(ABC):
 
         return _encode_jwt(jwt_claims, self.pyonir_app.salt)
 
-    def verify(self, jwt_token: str) -> Optional[dict[str, Any]]:
+    def verify(self, jwt_token: str) -> dict[str, Any] | None:
         """Verify signature, expiry, issuer and audience; return claims."""
         import jwt
         try:
@@ -215,7 +216,9 @@ class PyonirAuthSecurity:
 
 
 def generate_user_id(email: str, secret: str, length: int = 16) -> str:
-    import hmac, hashlib, base64
+    import base64
+    import hashlib
+    import hmac
     normalized_email = email.strip().lower()
 
     digest = hmac.new(
@@ -254,5 +257,5 @@ def check_pass(protected_hash: str, password_str: str) -> bool:
     ph = PasswordHasher()
     try:
         return ph.verify(hash=protected_hash, password=password_str)
-    except (InvalidHashError, VerifyMismatchError) as e:
+    except (InvalidHashError, VerifyMismatchError):
         return False

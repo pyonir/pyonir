@@ -1,4 +1,5 @@
 from __future__ import annotations
+
 import os
 
 from jinja2 import Environment
@@ -11,9 +12,14 @@ class PyonirTemplateEnvironment(Environment):
     def __init__(self, app: PyonirProtocol):
         if not os.path.exists(app.frontend_dirpath) and app.use_themes:
             raise ValueError(f"Frontend directory {app.frontend_dirpath} does not exist. Please ensure the frontend directory is set up correctly.")
-        from jinja2 import FileSystemLoader, ChoiceLoader
+        from jinja2 import ChoiceLoader, FileSystemLoader
         from webassets.ext.jinja2 import AssetsExtension
-        from ..core.app import PYONIR_JINJA_TEMPLATES_DIRPATH, PYONIR_JINJA_FILTERS_DIRPATH, PYONIR_JINJA_EXTS_DIRPATH
+
+        from ..core.app import (
+            PYONIR_JINJA_EXTS_DIRPATH,
+            PYONIR_JINJA_FILTERS_DIRPATH,
+            PYONIR_JINJA_TEMPLATES_DIRPATH,
+        )
         from ..utils import import_package_modules
 
         installed_extensions = import_package_modules(PYONIR_JINJA_EXTS_DIRPATH, True)
@@ -68,7 +74,6 @@ class PyonirTemplateEnvironment(Environment):
         name = filter.__name__
         print(f"Installing filter:{name}")
         self.filters.update({name: filter})
-        pass
 
 
     def render_component(self, name: str, *args, **kwargs) -> str:
@@ -94,6 +99,6 @@ class PyonirTemplateEnvironment(Environment):
         context.update(self.context)
         try:
             return string.format(**context)
-        except (KeyError, AttributeError) as e:
+        except (KeyError, AttributeError):
             # print('[render_pystring]', e, string)
             return string

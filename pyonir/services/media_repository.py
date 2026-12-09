@@ -1,16 +1,21 @@
-import json, os, re, base64
+import base64
+import json
+import os
+import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
-from enum import StrEnum, unique, Enum
-from pathlib import Path
-from typing import Any, Optional, Union, Iterable, TypeVar, Generic
+from enum import Enum, unique
 from io import BytesIO
+from pathlib import Path
+from typing import Any
+
 from PIL import Image
 from PIL.ImageFile import ImageFile
 
-from ..plugin import PyonirPlugin
 from ..core.context import get_current_app
 from ..core.query import CollectionQuery
+from ..plugin import PyonirPlugin
 from ..server.request import PyonirUploadedFile
 from ..types.common import AppCoT
 
@@ -248,7 +253,7 @@ class PyonirMediaService(PyonirPlugin[AppCoT]):
         ext = ext.lstrip(".").lower()
         return ext in {fmt.value for fmt in self.supported_formats}
 
-    def add_supported_format(self, fmt: Union[ImageFormat, AudioFormat, VideoFormat, None]):
+    def add_supported_format(self, fmt: ImageFormat | AudioFormat | VideoFormat | None):
         """Add a supported media format."""
         self.supported_formats.add(fmt)
 
@@ -341,7 +346,7 @@ class PyonirMediaService(PyonirPlugin[AppCoT]):
         return resource_files
 
     @staticmethod
-    async def _upload_bytes(file: PyonirUploadedFile, file_path: Path) -> Optional[Path]:
+    async def _upload_bytes(file: PyonirUploadedFile, file_path: Path) -> Path | None:
         """
         Save an uploaded video file to disk and return its filename.
         """
@@ -461,23 +466,10 @@ def inspect_media(media_file_path: Path) -> None | ImageMetadata | AudioMetadata
     created_on = media_track_file.file_creation_date
     for track in media_info.tracks:
         if track.track_type == "Image":
-            return ImageMetadata(**{
-                "name": media_track_file.file_name,
-                "created_on": created_on,
-                "width": track.width,
-                "height": track.height,
-                "size": media_track_file.file_size,
-            })
+            return ImageMetadata(name=media_track_file.file_name, created_on=created_on, width=track.width, height=track.height, size=media_track_file.file_size)
         if track.track_type == "Audio":
             dur = track.duration / 1000 if track.duration else None  # ms → seconds
-            return AudioMetadata(**{
-                "codec": track.codec,
-                "duration": dur,
-                "bit_rate": track.bit_rate,
-                "channels": track.channel_s,
-                "sampling_rate": track.sampling_rate,
-                "size": media_track_file.file_size,
-            })
+            return AudioMetadata(codec=track.codec, duration=dur, bit_rate=track.bit_rate, channels=track.channel_s, sampling_rate=track.sampling_rate, size=media_track_file.file_size)
         if track.track_type == "Video":
             _duration =  track.duration / 1000 if track.duration else None # ms → seconds
             return VideoMetadata(**{

@@ -8,12 +8,10 @@ import shutil
 import sys
 import tempfile
 import zipfile
-
-from importlib.metadata import version, PackageNotFoundError
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from urllib.parse import quote
 from urllib.request import urlopen
-
 
 # ============================================================
 # Configuration

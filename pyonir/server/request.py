@@ -1,22 +1,24 @@
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any, BinaryIO, Generic, TypeAlias
+
 from starlette.datastructures import UploadFile
-from typing import Callable, Any, BinaryIO, TypeAlias, Generic
 
 from pyonir import Pyonir
-from .exceptions import PyonirException
+
+from ..auth import PyonirAuthSecurity
+from ..core.configs import EXTENSIONS, HIDDEN_ROUTE_PREFIX
+from ..core.mappers import UnwrappedType
 from ..core.parser import PyonirFile
+from ..server.response import PyonirASGIResponse, ResponseContentType, ResponseStatus
 from ..server.websocket import PyonirWebSocketClient, PyonirWebSocketManager
 from ..types import PyonirBase
-from ..core.configs import HIDDEN_ROUTE_PREFIX, EXTENSIONS
 from ..types.common import AppT
 from ..utils import DynamicDictObject
-
-from ..core.mappers import UnwrappedType
-from ..auth import PyonirAuthSecurity
-from ..server.response import ResponseStatus, ResponseContentType, PyonirASGIResponse
+from .exceptions import PyonirException
 
 PathParams = dict[str, str]
 VirtualRouteData = dict[str, object]
@@ -43,6 +45,7 @@ class PyonirHandler:
 
     def __post_init__(self):
         import inspect
+
         from ..core.mappers import UnwrappedFunction
         if not self.handler:
             return
@@ -145,7 +148,7 @@ class PyonirRoute(PyonirHandler):
 
     async def resolve_websocket(self,scope, receive, send, pyonir_request: 'PyonirASGIRequest'):
         if not self.handler:
-            raise PyonirException(message=f"Handler not available")
+            raise PyonirException(message="Handler not available")
         if not hasattr(pyonir_request.app, 'websocket_manager'):
             pyonir_request.app.websocket_manager = PyonirWebSocketManager()
         pws = PyonirWebSocketClient(app=pyonir_request.app, _scope=scope, _receive=receive, _send=send)
@@ -370,8 +373,8 @@ class PyonirASGIRequest(Generic[AppT]):
 
     def process_file_annotations(self, derived_data: dict|None = None):
         """Extracts annotated response values from a file"""
-        from ..utils import merge_dict
         from ..core.parser import RENDER_KEY
+        from ..utils import merge_dict
 
         if not derived_data: return
         annotated_data = derived_data
@@ -421,6 +424,7 @@ class PyonirASGIRequest(Generic[AppT]):
         from starlette.datastructures import UploadFile
         from starlette.exceptions import HTTPException
         from starlette.requests import ClientDisconnect, Request
+
         from ..utils import expand_dotted_keys
 
         body: dict[str, Any] = self.body if self.method == 'GET' else {}

@@ -1,9 +1,10 @@
 from __future__ import annotations
-from dataclasses import dataclass, field
-from enum import StrEnum, IntEnum
-from typing import AsyncGenerator, Any
-from urllib.parse import urlparse
 
+from collections.abc import AsyncGenerator
+from dataclasses import dataclass, field
+from enum import IntEnum, StrEnum
+from typing import Any
+from urllib.parse import urlparse
 
 
 class ResponseStatus(IntEnum):
@@ -79,8 +80,8 @@ class PyonirASGIResponse:
     stream: AsyncGenerator | None = None
 
     def __post_init__(self):
-        from ..utils import to_json
         from ..core.graphiti import Graphiti
+        from ..utils import to_json
 
         if self.request.has_redirect: return
         use_graphiti_model = self.request.query_params.get(Graphiti.QUERY_KEY, "")
@@ -154,7 +155,7 @@ class PyonirASGIResponse:
         request,
         location: str,
         status_code: int = 303,
-        ) -> 'PyonirASGIResponse':
+        ) -> PyonirASGIResponse:
         if location is None:
             raise ValueError(f"Redirect location value of '{location}' is invalid")
         if status_code not in (301, 302, 303, 307, 308):
@@ -176,7 +177,7 @@ class PyonirASGIResponse:
         )
 
     @classmethod
-    def method_not_allowed(cls, request: PyonirASGIRequest) -> 'PyonirASGIResponse':
+    def method_not_allowed(cls, request: PyonirASGIRequest) -> PyonirASGIResponse:
         ct = ResponseContentType.TEXT if request.is_api else ResponseContentType.HTML
         return cls(
             request=request,
@@ -186,7 +187,7 @@ class PyonirASGIResponse:
         )
 
     @classmethod
-    def not_authorized(cls, request: PyonirASGIRequest) -> 'PyonirASGIResponse':
+    def not_authorized(cls, request: PyonirASGIRequest) -> PyonirASGIResponse:
         return cls(
             request=request,
             status=ResponseStatus.UNAUTHORIZED,
@@ -195,7 +196,7 @@ class PyonirASGIResponse:
         )
 
     @classmethod
-    def not_found(cls, request: PyonirASGIRequest) -> 'PyonirASGIResponse':
+    def not_found(cls, request: PyonirASGIRequest) -> PyonirASGIResponse:
         ct = ResponseContentType.TEXT if request.is_api else ResponseContentType.HTML
         return cls(
             request=request,
@@ -205,7 +206,7 @@ class PyonirASGIResponse:
         )
 
     @classmethod
-    def error(cls, request: PyonirASGIRequest) -> 'PyonirASGIResponse':
+    def error(cls, request: PyonirASGIRequest) -> PyonirASGIResponse:
         return cls(
             request=request,
             status=ResponseStatus.INTERNAL_SERVER_ERROR,

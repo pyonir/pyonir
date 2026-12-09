@@ -1,9 +1,9 @@
 from enum import Enum
-from typing import TypeVar, Any, Generic, Tuple, Type, cast, overload
+from typing import Any, Generic, TypeVar, cast
 
 from ..core.logging import configure_logging
-from .base import PyonirPlugin
 from ..types.common import AppCoT
+from .base import PyonirPlugin
 
 logger = configure_logging()
 
@@ -57,7 +57,7 @@ class PyonirPluginManager(Generic[AppCoT]):
         return tuple(self._registry)
 
     @property
-    def instances(self) -> tuple[Type[PyonirPlugin[AppCoT]], ...]:
+    def instances(self) -> tuple[type[PyonirPlugin[AppCoT]], ...]:
         """Return instantiated services."""
         return tuple(self._instances.values())
 

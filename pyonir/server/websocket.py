@@ -1,17 +1,18 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import secrets
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
-
+from datetime import UTC, datetime
 from enum import Enum, StrEnum
-from typing import Any, Callable, TypeAlias
+from typing import Any, TypeAlias
 
 from pyonir import Pyonir
+
 from .exceptions import PyonirException
 
-import asyncio
-import secrets
 
 class WebSocketException(PyonirException):
     """Base exception for WebSocket errors."""
@@ -77,7 +78,7 @@ class WebSocketMessage:
 
     def __post_init__(self) -> None:
         if self.timestamp is None:
-            self.timestamp = datetime.now(timezone.utc)
+            self.timestamp = datetime.now(UTC)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -100,7 +101,7 @@ class WebSocketMessage:
         )
 
     @classmethod
-    def from_dict(cls, payload: dict[str, Any]) -> 'WebSocketMessage':
+    def from_dict(cls, payload: dict[str, Any]) -> WebSocketMessage:
         timestamp = payload.get("timestamp")
 
         if isinstance(timestamp, str):
@@ -380,7 +381,7 @@ class PyonirWebSocketClient:
             elif msg.mode == WebSocketMessageModes.TEXT:
                 await self.send_text(msg.message)
             return True
-        except Exception as e:
+        except Exception:
             return False
 
     async def send_text(self, data: str) -> None:

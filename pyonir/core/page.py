@@ -1,7 +1,6 @@
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Tuple, List
 
 IMG_FILENAME_DELIM = '::'  # delimits the file name and description
 
@@ -53,7 +52,7 @@ class PyonirPage:
         return self._subcategories[0] if self._subcategories else None
 
     @staticmethod
-    def parse_taxonomy(path: str) -> Tuple[str, List[str]]:
+    def parse_taxonomy(path: str) -> tuple[str, list[str]]:
         p = Path(path)
 
         # remove filename

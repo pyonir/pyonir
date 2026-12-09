@@ -3,13 +3,14 @@ from __future__ import annotations
 
 import inspect
 import textwrap
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Generic, cast, Self, TypeVar
+from typing import TYPE_CHECKING, Any, Generic, Self, TypeVar, cast
 
-from .common import AppCoT, AppCtx
 from ..core.configs import EXTENSIONS, VIRTUAL_ROUTES_FILENAME
 from ..utils import set_attr
+from .common import AppCoT, AppCtx
 
 if TYPE_CHECKING:
     from ..core.parser import PyonirFile
@@ -29,8 +30,8 @@ class AppConfig:
         path: str | Path = ".env",
         as_model: type[T] | AppCtx | None = None,
     ) -> Self | T:
-        from ..utils import load_env, dict_to_class
         from ..core.parser import PyonirFile
+        from ..utils import dict_to_class, load_env
         path = Path(path)
 
         if path.exists() and path.name.endswith(EXTENSIONS['file']):

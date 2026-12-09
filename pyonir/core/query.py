@@ -1,13 +1,12 @@
 from __future__ import annotations
 
+from collections.abc import Generator, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Generator, Any, Iterator, Generic, TypeVar
-import re
+from typing import Any, Generic, TypeVar
 
 from sortedcontainers import SortedList
-
 
 T = TypeVar("T")
 
@@ -148,7 +147,7 @@ class CollectionQuery:
         """Returns the first item where attr == value"""
         return next((item for item in self.sorted_files if getattr(item, from_attr, None) == value), None)
 
-    def where(self, attr, op="=", value=None) -> 'AbstractFSQuery':
+    def where(self, attr, op="=", value=None) -> AbstractFSQuery:
         """Returns a list of items where attr == value"""
         from pyonir.core.utils import get_attr
 
@@ -200,7 +199,6 @@ class CollectionQuery:
             eqs = is_eq(v)
             op = '<=' if eqs else '<'
             v = v[1:] if not eqs else v[2:]
-            pass
         elif v[0]=='=':
             v = v[1:]
         else:
@@ -213,11 +211,11 @@ class CollectionQuery:
         try:
             i = d.index(value.lower().strip())
             return True if i else False
-        except ValueError as e:
+        except ValueError:
             return value.strip()
 
     @staticmethod
-    def prev_next(input_file: 'PyonirFile'):
+    def prev_next(input_file: PyonirFile):
         """Returns the previous and next files relative to the input file"""
         from ..utils import dict_to_class
         prv = None
@@ -249,10 +247,10 @@ def query_fs(
     ) -> Generator:
     """Recursively yield matching files."""
 
-    from ..core.parser import PyonirFile
-    from ..core.page import PyonirPage
-    from ..services.media_repository import PyonirMedia
     from ..core.mappers import dto_mapper
+    from ..core.page import PyonirPage
+    from ..core.parser import PyonirFile
+    from ..services.media_repository import PyonirMedia
 
     opts = options or QueryOptions()
 

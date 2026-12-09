@@ -1,7 +1,9 @@
 import sqlite3
 
 from pyonir import PyonirDatabaseService
+
 from .conftest import Country
+
 
 def test_save_schema(mock_db):
     mock_db.save_schemas_sql()

@@ -1,10 +1,9 @@
 from dataclasses import dataclass, field
+from unittest.mock import patch
 
 from pyonir import Pyonir
 from pyonir.core.mappers import UnwrappedType
 from pyonir.schemas.schemas import PyonirDTO
-
-from unittest.mock import patch
 
 
 def test_schema_normalization_cache():
@@ -35,8 +34,6 @@ def test_set_app(mock_app: Pyonir):
     assert dto._pyonir_app is mock_app
 
 def test_set_file_name():
-    from pyonir.schemas.schemas import PyonirMeta
-    from pyonir.core.mappers import UnwrappedType
     # @dataclass
     # class MyUser(PyonirDTO):
     #     uid: int

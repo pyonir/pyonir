@@ -1,8 +1,10 @@
 from __future__ import annotations
-from functools import lru_cache
-from typing import Any, Mapping
 
-from .query import GraphitiQueryField, _UNSET, GraphitiQueryParser
+from collections.abc import Mapping
+from functools import lru_cache
+from typing import Any
+
+from .query import _UNSET, GraphitiQueryField, GraphitiQueryParser
 
 
 class Graphiti:
@@ -18,7 +20,7 @@ class Graphiti:
     HTTP_KEY = "@grf"
     """HTTP query parameter used to model response data."""
 
-    __slots__ = ("_query", "_data", "_app_ctx")
+    __slots__ = ("_app_ctx", "_data", "_query")
 
     def __init__(
         self,

@@ -6,8 +6,8 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
-from ..schemas.column_types import unique, index, fk
-from ..schemas import PyonirSchema, PyonirDTO
+from ..schemas import PyonirSchema
+from ..schemas.column_types import index, unique
 
 
 class PermissionLevel(str):
@@ -40,7 +40,7 @@ class PyonirRole:
         return self.name
 
     @classmethod
-    def from_string(cls, role_name: str) -> "PyonirRole":
+    def from_string(cls, role_name: str) -> PyonirRole:
         """
         Create a Role instance from a string definition.
 

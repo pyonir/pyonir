@@ -1,6 +1,7 @@
-from .protocols import PyonirProtocol
 from .base import PyonirBase
+from .protocols import PyonirProtocol
 
 __all__ = [
-    "PyonirProtocol", "PyonirBase",
+    "PyonirBase",
+    "PyonirProtocol",
 ]

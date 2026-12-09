@@ -1,12 +1,15 @@
 from __future__ import annotations
+
 import os
-from typing import Callable, Any
+from collections.abc import Callable
+from typing import Any
 
 
 def import_module(pkg_path: str, callable_name: str, from_spec: bool = False) -> Callable:
     """Imports a module and returns the callable by name"""
-    from ..utils import get_attr
     import importlib
+
+    from ..utils import get_attr
     if from_spec:
         spec = importlib.util.spec_from_file_location(callable_name, pkg_path)
         mod_pkg = importlib.util.module_from_spec(spec)
@@ -40,8 +43,9 @@ def import_package_modules(pkg_dirpath, as_list: bool = False, only_packages:boo
 def load_env(path=".env", as_model=None) -> DynamicDictObject:
     import warnings
     from collections import defaultdict
+
     from ..core.configs import LOCAL_ENV
-    from ..utils import dict_to_class, coerce_bool
+    from ..utils import coerce_bool, dict_to_class
 
 
 

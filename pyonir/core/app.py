@@ -1,15 +1,18 @@
 from __future__ import annotations
 
-import inspect, os, sys
+import inspect
+import os
+import sys
+from collections.abc import Callable, Generator
 from pathlib import Path
-from typing import Optional, Generator, List, Callable, Tuple, Any, Type
+from typing import Any
 
+from ..plugin import PyonirPlugin, PyonirPluginManager
+from ..types.base import AppConfig, EnvConfig, PyonirBase
+from ..types.common import AppRequestPaths
+from ..utils import get_attr, merge_dict
 from .configs import LOCAL_ENV
 from .query import QueryOptions
-from ..types.common import AppRequestPaths
-from ..plugin import PyonirPluginManager, PyonirPlugin
-from ..types.base import PyonirBase, EnvConfig, AppConfig
-from ..utils import get_attr, merge_dict
 
 # Pyonir settings
 PYONIR_DIRPATH = Path(os.path.dirname(__file__)).parent
@@ -42,11 +45,16 @@ class Pyonir(PyonirBase):
         :param salt: value to salt hashes and security tokens
         """
         from pyonir import __version__
-        from .parser import parse_markdown, PyonirFile
-        from ..templating.environment import PyonirTemplateEnvironment
-        from ..server import PyonirASGIServer
-        from ..services import PyonirAuthService, PyonirDatabaseService, PyonirMediaService
+
         from ..core.context import set_current_app
+        from ..server import PyonirASGIServer
+        from ..services import (
+            PyonirAuthService,
+            PyonirDatabaseService,
+            PyonirMediaService,
+        )
+        from ..templating.environment import PyonirTemplateEnvironment
+        from .parser import PyonirFile, parse_markdown
         set_current_app(self)
 
 
@@ -98,7 +106,7 @@ class Pyonir(PyonirBase):
 
     @property
     def is_dev(self) -> bool:
-        return getattr(self.env, 'APP_ENV') == LOCAL_ENV
+        return self.env.APP_ENV == LOCAL_ENV
 
     @property
     def host(self) -> str:
@@ -204,19 +212,21 @@ class Pyonir(PyonirBase):
         name = name or renderer.__name__
         self._renderers[name] = renderer
 
-    def install_plugin(self, plugin_cls: Type[PyonirPlugin]):
+    def install_plugin(self, plugin_cls: type[PyonirPlugin]):
         """Install custom plugin for application"""
         self.plugin_manager.install(plugin_cls)
 
     # RUNNERS
     def generate_static_website(self, exclude_routes: tuple = None):
         """Generates Static website"""
-        import time, asyncio
-        from ..utils import create_file, copy_assets, PrntColrs
-        from ..server import PyonirASGIRequest
+        import asyncio
+        import time
+
+        from ..core.context import set_current_app
         from ..core.parser import PyonirFile
         from ..core.query import query_fs
-        from ..core.context import set_current_app
+        from ..server import PyonirASGIRequest
+        from ..utils import PrntColrs, copy_assets, create_file
 
         self.SSG_IN_PROGRESS = True
         count = 0
@@ -277,7 +287,7 @@ class Pyonir(PyonirBase):
             create_file(sitemap_path, sitemap_template.format(protocol=self.protocol, domain=self.domain, xml_urls="\n".join(sitemap_urls)), False)
 
 
-        except Exception as e:
+        except Exception:
             raise
 
         self.SSG_IN_PROGRESS = False
@@ -325,9 +335,8 @@ class Pyonir(PyonirBase):
         Granian(**options).serve()
 
     # RUNTIME
-    async def before_response(self, pyonir_request: 'PyonirRequest'):
+    async def before_response(self, pyonir_request: PyonirRequest):
         """Request method executed before server calls"""
-        pass
 
     async def startup(self):
         """ASGI lifespan.startup execution"""

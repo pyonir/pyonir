@@ -1,4 +1,4 @@
-from typing import Dict, Any
+from typing import Any
 
 
 def set_attr(target: any, path: str, value: any):
@@ -22,7 +22,7 @@ def set_attr(target: any, path: str, value: any):
             continue
 
     if curr_value and is_frozen:
-        raise ValueError(f"Can not update value on immutable object")
+        raise ValueError("Can not update value on immutable object")
     if is_dict:
         (_t if _t is not None else target)[last] = value
     else:
@@ -46,19 +46,17 @@ def get_attr(row_obj, attr_path=None, default=None, rtn_none=True):
                 targetObj = targetObj[key]
             else:
                 targetObj = row_obj.get(key)
-            pass
-        except (KeyError, AttributeError, TypeError) as e:
+        except (KeyError, AttributeError, TypeError):
             if targetObj:
                 targetObj = getattr(targetObj, key, None)
             else:
                 targetObj = getattr(row_obj, key, None)
-            pass
     if targetObj is None and rtn_none:
         return default if default is not None else None
 
     return targetObj
 
-def merge_dict(derived: Dict, src: Dict) -> None:
+def merge_dict(derived: dict, src: dict) -> None:
     """
     Merge keys from `derived` into `src` without overwriting existing values.
     - If a key from `derived` is missing in `src`, add it.
@@ -66,7 +64,7 @@ def merge_dict(derived: Dict, src: Dict) -> None:
     - If both values are same type and key exists in `src`, perform nested merge via update_nested.
     Returns the mutated `src` dict.
     """
-    from pyonir.core.parser import update_nested, FILTER_KEY
+    from pyonir.core.parser import FILTER_KEY, update_nested
 
     for key, value in derived.items():
         if key not in src:
@@ -133,7 +131,8 @@ def sanitize(value: Any) -> Any:
     """
     Recursively sanitize incoming request data.
     """
-    import unicodedata, re
+    import re
+    import unicodedata
 
     if value is None:
         return None

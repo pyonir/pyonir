@@ -1,16 +1,19 @@
 from __future__ import annotations
-from typing import Dict, Any, Callable, Generator
+
+from collections.abc import Callable, Generator
+from typing import Any
+
 # from ..core.parser import PyonirFile
 
 
 class DynamicDictObject:
     """Base object that converts dictionary keys into accessible attributes."""
 
-    def __init__(self, data: Dict[str, Any], deep: bool = True):
+    def __init__(self, data: dict[str, Any], deep: bool = True):
         self._deep = deep
         self.update(data)
 
-    def update(self, data: Dict[str, Any]) -> "DynamicDictObject":
+    def update(self, data: dict[str, Any]) -> DynamicDictObject:
         """Update existing attributes or add new ones from a dictionary."""
         for key, value in data.items():
             if isinstance(value, dict):
@@ -26,7 +29,7 @@ class DynamicDictObject:
 
     def __getattr__(self, name: str) -> None:
         """Fallback for missing attributes to prevent AttributeError."""
-        return None
+        return
 
     def to_dict(self, **kwargs):
         return {k: v for k, v in self.__dict__.items() if not k.startswith('_')}
@@ -35,7 +38,7 @@ class DynamicDictObject:
         attrs = ", ".join(f"{k}={v!r}" for k, v in self.__dict__.items() if not k.startswith("_"))
         return f"{self.__class__.__name__}({attrs})"
 
-def dict_to_class(data: Dict[str, Any], callable_type: Callable = None) -> DynamicDictObject:
+def dict_to_class(data: dict[str, Any], callable_type: Callable = None) -> DynamicDictObject:
     """Converts a dictionary into a dynamic class instance with attribute access."""
     cls_types = (DynamicDictObject, callable_type,) if callable(callable_type) else (DynamicDictObject,)
     cls = type('DynamicDictObject', cls_types, {})
@@ -43,8 +46,8 @@ def dict_to_class(data: Dict[str, Any], callable_type: Callable = None) -> Dynam
 
 def json_serial(obj, with_props: list[str] = None):
     """JSON serializer for nested objects not serializable by default jsonify"""
+    from dataclasses import asdict, is_dataclass
     from datetime import datetime
-    from dataclasses import is_dataclass, asdict
     if isinstance(obj, datetime):
         return obj.isoformat()
     elif isinstance(obj, Generator):
@@ -62,8 +65,9 @@ def to_dict(ins_obj, **kwargs) -> dict:
     """Dictionary representing the instance"""
     from datetime import datetime
     from enum import Enum
-    from ..utils import get_attr
+
     from ..core.parser import PyonirFile
+    from ..utils import get_attr
     kwargs['exclude'] = [*(kwargs.get('exclude') or []), 'file_path', 'file_dirpath',]
     obfuscate: bool = kwargs.get('obfuscate', True)
     include: list = kwargs.get('include', [])

@@ -1,7 +1,12 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple, TypeAlias, Any, Callable, TypeVar, Generic
+from typing import (
+    Any,
+    TypeAlias,
+    TypeVar,
+)
 
 # from pyonir.types import PyonirBase
 T = TypeVar("T")
@@ -15,18 +20,18 @@ APIPath: TypeAlias = str
 RoutePath: TypeAlias = Path
 
 RouteFunction: TypeAlias = Callable[..., Any]
-RouteMethods: TypeAlias = List[str]
-RouteOptions: TypeAlias = Optional[Dict[str, Any]]
+RouteMethods: TypeAlias = list[str]
+RouteOptions: TypeAlias = dict[str, Any] | None
 
-PyonirRoute: TypeAlias = Tuple[
+PyonirRoute: TypeAlias = tuple[
     RoutePath,
     RouteFunction,
     RouteMethods,
     RouteOptions,
 ]
 
-PyonirRouters: TypeAlias = List[
-    Tuple[RoutePath, List[PyonirRoute]]
+PyonirRouters: TypeAlias = list[
+    tuple[RoutePath, list[PyonirRoute]]
 ]
 
 
@@ -36,18 +41,18 @@ AppName: TypeAlias = str
 ModuleName: TypeAlias = str
 AppEndpoint: TypeAlias = str
 
-AppPaths: TypeAlias = Set[Path]
+AppPaths: TypeAlias = set[Path]
 AppContentsPath: TypeAlias = Path
 AppSSGPath: TypeAlias = Path
 AppDataStorePath: TypeAlias = Path
 
-AppContextPaths: TypeAlias = Tuple[
+AppContextPaths: TypeAlias = tuple[
     AppName,
     RoutePath,
     AppPaths,
 ]
 
-AppCtx: TypeAlias = Tuple[
+AppCtx: TypeAlias = tuple[
     ModuleName,
     RoutePath,
     AppContentsPath,
@@ -55,7 +60,7 @@ AppCtx: TypeAlias = Tuple[
     AppDataStorePath,
 ]
 
-AppRequestPaths: TypeAlias = Tuple[
+AppRequestPaths: TypeAlias = tuple[
     RoutePath | None,
     AppPaths,
 ]

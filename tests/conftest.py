@@ -1,11 +1,13 @@
-import os, pytest
+import os
 from abc import ABC
 from pathlib import Path
 
+import pytest
+
+from pyonir import PyonirSchema
 from pyonir.core.parser import PyonirFile
-from pyonir.schemas.column_types import pk, unique
+from pyonir.schemas.column_types import pk
 from pyonir.services.data_repository import PyonirDatabaseService
-from pyonir import PyonirDTO, PyonirSchema
 
 
 class PyonirMockDataBaseService(PyonirDatabaseService, ABC): ...
@@ -54,8 +56,9 @@ def mock_app():
     Session-scoped fixture providing a global Pyonir test app.
     Other test modules can simply request `mock_app` to reuse this instance.
     """
-    from pyonir import Pyonir
     import shutil
+
+    from pyonir import Pyonir
     app_setup_path = Path(os.path.dirname(__file__), 'mock_app', '__init__.py')
     app = Pyonir(app_entrypoint=app_setup_path)
     app.env.add('app.datastore_dirpath', os.path.join(app.app_dirpath, 'test_pyonir_datastore'))

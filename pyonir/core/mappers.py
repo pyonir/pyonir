@@ -1,21 +1,23 @@
 from __future__ import annotations
 
-import inspect, json
-from collections.abc import Iterable as ABCIterable, Mapping as ABCMapping, Generator as ABCGenerator
+import inspect
+import json
+from collections.abc import Callable
+from collections.abc import Generator as ABCGenerator
+from collections.abc import Iterable as ABCIterable
+from collections.abc import Mapping as ABCMapping
 from dataclasses import dataclass, field
 from datetime import datetime
-from enum import IntEnum, StrEnum, EnumType
+from enum import EnumType, IntEnum, StrEnum
 from functools import lru_cache
 from types import NoneType, UnionType
 from typing import (
     Annotated,
     Any,
-    Callable,
-    Type,
     Union,
     get_args,
     get_origin,
-    get_type_hints, Set,
+    get_type_hints,
 )
 
 # from pyonir.schemas.schemas import PyonirSchema
@@ -44,7 +46,12 @@ class UnwrappedType:
     _is_fk: bool = False
 
     def __repr__(self) -> str:
-        from ..schemas.column_types import PyonirPrimaryKeyConstraint, PyonirIndexConstraint, PyonirUniqueConstraint, PyonirForeignKeyConstraint
+        from ..schemas.column_types import (
+            PyonirForeignKeyConstraint,
+            PyonirIndexConstraint,
+            PyonirPrimaryKeyConstraint,
+            PyonirUniqueConstraint,
+        )
         base = getattr(self.base, "__name__", str(self.base))
 
         unique = any(
@@ -114,7 +121,6 @@ class UnwrappedType:
 
     def coerce_value(self, value: Any, enforce_type: bool = False, skip_coerce: bool = False) -> Any:
         from ..utils import deserialize_datestr
-        from ..schemas import PyonirDTO
 
         if skip_coerce: return value
         ft = self.base
@@ -223,7 +229,7 @@ class UnwrappedType:
         cls,
         func: Callable,
         skip_types: list | None = None,
-    ) -> list["UnwrappedType"]:
+    ) -> list[UnwrappedType]:
         sig = inspect.signature(func)
         hints = get_type_hints(func, include_extras=True)
 
@@ -248,7 +254,7 @@ class UnwrappedType:
         cls,
         func: Callable,
         skip_types: list | None = None,
-    ) -> "UnwrappedType | None":
+    ) -> UnwrappedType | None:
         sig = inspect.signature(func)
         hints = get_type_hints(func, include_extras=True)
 
@@ -273,7 +279,7 @@ class UnwrappedType:
         column_name: str | None = None,
         default: Any = inspect.Parameter.empty,
         skip_types: list | None = None,
-    ) -> "UnwrappedType":
+    ) -> UnwrappedType:
 
         # from ..core.query import Graphiti
         from ..schemas import PyonirSchema
@@ -416,7 +422,7 @@ class UnwrappedType:
             kind = "object"
 
             # if not is_graphiti:
-            setattr(origin, "__params__", args)
+            origin.__params__ = args
 
         return cls(
             base=origin,
@@ -429,11 +435,12 @@ class UnwrappedType:
     @classmethod
     def normalize_types(
         cls,
-        schema: Type,
+        schema: type,
         skip_types: list | None = None
-    ) -> tuple["UnwrappedType", ...]:
-        from ..schemas import PyonirSchema, PyonirDTO
+    ) -> tuple[UnwrappedType, ...]:
         from typing import ClassVar, get_origin
+
+        from ..schemas import PyonirDTO, PyonirSchema
 
         params = {}
         skip_types = tuple(skip_types or [PyonirSchema, PyonirDTO])
@@ -536,7 +543,7 @@ class UnwrappedFunction:
         cls,
         func: Callable,
         skip_types: list | None = None,
-    ) -> "UnwrappedFunction":
+    ) -> UnwrappedFunction:
 
         return cls(
             name=getattr(func, "__name__", type(func).__name__),
@@ -595,7 +602,6 @@ def lookup_fk(value: str, app_ctx: AppCtx | None = None):
     is_json = value.strip().startswith(('{','[')) if is_str else False
     if is_str and LookupFileReference.has_ref(value):
         lfr = LookupFileReference.from_ref(value=value, app_ctx=app_ctx)
-        ...
     if is_json:
         try:
             return json.loads(value)
@@ -604,8 +610,8 @@ def lookup_fk(value: str, app_ctx: AppCtx | None = None):
     return value
 
 def dto_mapper(input_value: Any, cls: type) -> object:
-    from ..core.parser import PyonirFile
     from ..core.graphiti import Graphiti
+    from ..core.parser import PyonirFile
 
     is_file = isinstance(input_value, PyonirFile)
     data = input_value.data if is_file else input_value
@@ -615,7 +621,7 @@ def dto_mapper(input_value: Any, cls: type) -> object:
     res = dto(**data)
     return res
 
-def dict_to_class(data: dict, name: Union[str, callable] = None, deep: bool = True) -> object:
+def dict_to_class(data: dict, name: str | callable = None, deep: bool = True) -> object:
     """
     Converts a dictionary into a class object with the given name.
 
@@ -631,7 +637,7 @@ def dict_to_class(data: dict, name: Union[str, callable] = None, deep: bool = Tr
 
     # Create an instance of the class
     instance = cls() if deep!='update' else cls
-    setattr(instance, 'update', lambda d: dict_to_class(d, instance, 'update') )
+    instance.update = lambda d: dict_to_class(d, instance, 'update')
     # Assign dictionary keys as attributes of the instance
     for key, value in data.items():
         if isinstance(getattr(cls, key, None), property): continue

@@ -1,4 +1,5 @@
-import os, json
+import json
+
 
 def readJSON(abs_path_to_json_file):
 	jsondata = {}

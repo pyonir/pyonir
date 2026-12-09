@@ -1,6 +1,6 @@
-from .manager import PyonirPluginManager
 from .base import PyonirPlugin
+from .manager import PyonirPluginManager
 
-__all__ = ["PyonirPluginManager", "PyonirPlugin"]
+__all__ = ["PyonirPlugin", "PyonirPluginManager"]
 
 

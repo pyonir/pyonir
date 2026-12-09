@@ -1,11 +1,12 @@
-import os, re
-from dataclasses import field, dataclass
-from typing import Tuple, Dict, List, Any
-from urllib.parse import urlsplit, urlencode, parse_qsl
+import os
+import re
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from ..types.common import AppCtx
-from ..utils import get_file_created, open_file, get_attr, extract_parameters
+from ..utils import get_attr, get_file_created, open_file
 
 # Pre-compile regular expressions for better performance
 _RE_LEADING_SPACES = re.compile(r'^\s+')
@@ -32,7 +33,7 @@ DIRECTIVE_PREFIX = '$'
 VIRTUAL_ROUTES_FILENAME: str = '.virtual_routes'
 
 # Global cache
-VNS: List[str] = []
+VNS: list[str] = []
 
 
 class FileStatuses(str):
@@ -97,10 +98,10 @@ class LookupFileReference:
         return path
 
     def resolve(self, app_ctx: AppCtx | None = None, skip_params: bool = False):
-        from ..utils import get_attr, import_module
-        from ..core.query import CollectionQuery, QueryOptions
         from ..core.graphiti import Graphiti
+        from ..core.query import CollectionQuery, QueryOptions
         from ..services.media_repository import PyonirMedia
+        from ..utils import get_attr, import_module
         # Ref parameters with model will return a generic model to represent the data value
         filepath = self.path
         if filepath is None:
@@ -411,6 +412,7 @@ class PyonirFile:
     @property
     def file_modified_on(self):  # Datetime
         from datetime import datetime
+
         import pytz
 
         return (
@@ -494,8 +496,8 @@ class PyonirFile:
 
     def generate_static_file(self, page_request: "PyonirASGIRequest" = None, rtn_results=False):
         """Generate target file as html or json. Takes html or json content to save"""
-        from ..utils import create_file
         from ..server.request import PyonirASGIRequest
+        from ..utils import create_file
         page_request: PyonirASGIRequest = page_request
         count = 0
         html_data = None
@@ -539,7 +541,9 @@ class PyonirFile:
 
 def parse_markdown(content, kwargs):
     """Parse markdown string using mistletoe with htmlattributesrenderer"""
-    import html, mistletoe
+    import html
+
+    import mistletoe
 
     # from mistletoe.html_attributes_renderer import HTMLAttributesRenderer
     if not content:
@@ -699,7 +703,7 @@ def serializer(json_map: dict, namespace: list = [], inline_mode: bool = False, 
                     list_value = serializer(json_map=item, namespace=namespace, inline_mode=False)
                     lines.append(f"{list_value}")
                     if i < maxl and not has_scalar:
-                        lines.append(f"    -")
+                        lines.append("    -")
             namespace.pop()
 
     if multi_line_keys:
@@ -778,7 +782,7 @@ def get_container_type(delim):
     elif DICT_DELIM == delim or DICT_DELIM.strip() == delim:
         return dict()
     else:
-        return str()
+        return ''
 
 def track_virtual_ns(key):
     if key:
@@ -812,7 +816,7 @@ def parse_line(line: str, from_block_str: bool = False, file_ctx: PyonirFile = N
                 (line.find(DICT_DELIM), DICT_DELIM),
             ) if x[0] != -1]
         key, delim, value = line.partition(iln_delim[0][1]) if iln_delim else (None, None, line)
-        line_type = get_container_type(delim) if delim else str()
+        line_type = get_container_type(delim) if delim else ''
         is_parent = not value and key is not None
         is_str_block = is_parent and isinstance(line_type, str)
         is_nested = key and "." in key
@@ -882,7 +886,7 @@ def _is_comment(line: str) -> bool:
     """Fast comment check using tuple unpacking"""
     return line.startswith((SINGLE_LN_COMMENT, MULTI_LN_COMMENT))
 
-def collect_block_lines(lines: list, curr_tabs: int, is_str_block: tuple[bool, bool] = None, parent_container: Any = None, file_ctx: PyonirFile = None) -> Tuple[list, int]:
+def collect_block_lines(lines: list, curr_tabs: int, is_str_block: tuple[bool, bool] = None, parent_container: Any = None, file_ctx: PyonirFile = None) -> tuple[list, int]:
     """Collects lines until stop string is found"""
     collected_lines = []
     cursor = 0
@@ -920,7 +924,7 @@ def collect_block_lines(lines: list, curr_tabs: int, is_str_block: tuple[bool, b
                                                   compress_strings=compress_strings)
     return collected_lines, cursor
 
-def process_lines(file_lines: list[str], cursor: int = 0, data_container: Dict[str, Any] = None, file_ctx: PyonirFile = None) -> Dict[str, Any]:
+def process_lines(file_lines: list[str], cursor: int = 0, data_container: dict[str, Any] = None, file_ctx: PyonirFile = None) -> dict[str, Any]:
     """Process lines iteratively instead of recursively"""
 
     if data_container is None:

@@ -4,30 +4,21 @@ from __future__ import annotations
 import logging
 import os
 import sqlite3
-
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 from typing import (
-    Any,
-    Callable,
-    Dict,
-    Iterable,
-    Iterator,
-    List,
-    Optional,
-    Tuple,
-    Type,
-    Union,
     TYPE_CHECKING,
+    Any,
 )
-from urllib.parse import quote_plus, urlparse, unquote
+from urllib.parse import quote_plus, unquote, urlparse
 
 import sqlalchemy as sa
 from sqlalchemy.dialects import sqlite
 
+from ..core.mappers import dto_mapper
 from ..core.query import query_fs
-from ..core.mappers import dto_mapper, UnwrappedType
 from ..schemas import PyonirSchema
 from ..schemas.sql_generator import SQLGenerator
 from ..utils import create_file
@@ -67,7 +58,7 @@ class PyonirDBQuery:
     def reset(self):
         """Reset all query state for subsequent query construction."""
         self.sql: str = ""
-        self._model: Type[PyonirSchema] | None = None
+        self._model: type[PyonirSchema] | None = None
         self._model_aliases = {}
         self._table = None
         self._alias = None
@@ -85,7 +76,7 @@ class PyonirDBQuery:
 
         return self
 
-    def table(self, model: Type[PyonirSchema], alias: Optional[str] = None):
+    def table(self, model: type[PyonirSchema], alias: str | None = None):
         """Select the root schema and its table alias."""
         model = type(model)
         self._model = model
@@ -94,7 +85,7 @@ class PyonirDBQuery:
         self._model_aliases[model] = self._alias
         return self
 
-    def select(self, columns: Optional[Iterable[str]] = None):
+    def select(self, columns: Iterable[str] | None = None):
         """Select public columns from the root schema."""
         fields = self.db_service.sqla.columns(self._model)
 
@@ -127,7 +118,7 @@ class PyonirDBQuery:
 
     def join(
         self,
-        model: Type[PyonirSchema],
+        model: type[PyonirSchema],
         *,
         on: str,
         alias: str | None = None,
@@ -205,8 +196,8 @@ class PyonirDBQuery:
 
     def where(
         self,
-        conditions: Union[List[str], Callable, str, None],
-        params: Dict | tuple | None = None,
+        conditions: list[str] | Callable | str | None,
+        params: dict | tuple | None = None,
     ):
         """Apply SQL conditions or a Python result-filtering callable.
 
@@ -318,7 +309,7 @@ class PyonirDBQuery:
 
         return self
 
-    def delete(self, model: Type[PyonirSchema]):
+    def delete(self, model: type[PyonirSchema]):
         """Build a DELETE statement for the selected schema."""
         self.table(model)
         self._alias = None
@@ -606,15 +597,15 @@ class PyonirDatabaseService:
         return self._dbconfig.host
 
     @property
-    def port(self) -> Optional[int]:
+    def port(self) -> int | None:
         return self._dbconfig.port
 
     @property
-    def username(self) -> Optional[str]:
+    def username(self) -> str | None:
         return self._dbconfig.username
 
     @property
-    def password(self) -> Optional[str]:
+    def password(self) -> str | None:
         return self._dbconfig.password
 
     @property
@@ -775,7 +766,7 @@ class PyonirDatabaseService:
 
     def build_tables_from_models(
         self,
-        models: Iterable[Type[PyonirSchema]],
+        models: Iterable[type[PyonirSchema]],
     ):
         """Create tables in the database from a list of models."""
         self._require_connection()
@@ -789,7 +780,7 @@ class PyonirDatabaseService:
 
         return self
 
-    def build_table_from_model(self, model: Type[PyonirSchema], *, _visited: set | None = None):
+    def build_table_from_model(self, model: type[PyonirSchema], *, _visited: set | None = None):
         """Create a table in the database.
 
         Recursively creates referenced tables and executes all
@@ -819,13 +810,12 @@ class PyonirDatabaseService:
 
         return self
 
-    def save_schema_sql(self, model: Type[PyonirSchema], dir_path: str | None = None):
+    def save_schema_sql(self, model: type[PyonirSchema], dir_path: str | None = None):
         """Export generated table, insert and upsert SQL statements.
 
         Composite unique constraints are exported independently
         using their participating column names.
         """
-        from ..utils import create_file
         if dir_path is None:
             dir_path = self._migrations_dirpath / '@schemas'
 
@@ -844,7 +834,7 @@ class PyonirDatabaseService:
             self.save_schema_sql(model, dir_path=dir_path)
         return self
 
-    def get_existing_columns(self, table_name: str) -> Dict[str, str]:
+    def get_existing_columns(self, table_name: str) -> dict[str, str]:
         """Return existing table columns and their SQL types."""
         rows = self.execute_sql(
             "SELECT * FROM pragma_table_info(?)",
@@ -974,7 +964,7 @@ class PyonirDatabaseService:
 
     def has_table(
         self,
-        entity: Type[PyonirSchema] | str,
+        entity: type[PyonirSchema] | str,
     ) -> bool:
         """checks if table exists"""
         name = (
@@ -1048,7 +1038,7 @@ class PyonirDatabaseService:
 
         return self
 
-    def seed(self, entity: Type[PyonirSchema]):
+    def seed(self, entity: type[PyonirSchema]):
         """Gathers entity json from storage and seeds into local database"""
         data_path = (
             Path(self.pyonir_app.datastore_dirpath)
@@ -1591,7 +1581,7 @@ class PyonirDatabaseService:
 
     def find(
         self,
-        entity: Type[PyonirSchema],
+        entity: type[PyonirSchema],
         options: dict | None = None,
     ) -> Iterator[Any]:
         """Find entity rows using entity's table name and options."""
@@ -1617,7 +1607,7 @@ class PyonirDatabaseService:
 
     def delete(
         self,
-        entity: Type[PyonirSchema],
+        entity: type[PyonirSchema],
         options: dict | None = None,
     ) -> bool:
         """Delete entity rows using entity's table name and options."""
@@ -1644,7 +1634,7 @@ class PyonirDatabaseService:
     def patch(
         self,
         entity: PyonirSchema,
-        data: Dict,
+        data: dict,
     ) -> Any:
         """Patch entity row using table primary key.
 
@@ -1679,9 +1669,9 @@ class PyonirDatabaseService:
 
     def update(
         self,
-        entity: PyonirSchema | Type[PyonirSchema],
+        entity: PyonirSchema | type[PyonirSchema],
         id: Any,
-        data: Dict,
+        data: dict,
     ) -> bool:
         """Update entity row using table primary key.
 

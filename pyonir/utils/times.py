@@ -2,8 +2,8 @@ import datetime
 
 
 def get_file_created(file_path: str, platform: str = 'ios') -> datetime:
-    from datetime import datetime
     import pathlib
+    from datetime import datetime
 
     # create a file path
     path = pathlib.Path(file_path)

@@ -1,15 +1,14 @@
 """SQLAlchemy Core SQL compiler for normalized schema classes (SQLAlchemy 2.x)."""
 from __future__ import annotations
+
 import inspect
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Type
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.dialects import sqlite, postgresql, mysql
-from sqlalchemy.schema import CreateTable, CreateIndex
-
+from sqlalchemy.dialects import mysql, postgresql, sqlite
+from sqlalchemy.schema import CreateIndex, CreateTable
 
 TYPES = {
     int: sa.Integer,
@@ -61,7 +60,7 @@ class SQLGenerator:
             "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
         })
 
-    def unique_constraints(self, model: Type[PyonirSchema]) -> tuple[tuple[str, ...], ...]:
+    def unique_constraints(self, model: type[PyonirSchema]) -> tuple[tuple[str, ...], ...]:
         """Return unique constraint column groups."""
         from sqlalchemy import UniqueConstraint
 
@@ -264,7 +263,7 @@ class SQLGenerator:
         return getattr(model, "_table_name", None)
 
     @staticmethod
-    def columns(model: 'PyonirSchema'):
+    def columns(model: PyonirSchema):
         return [c for c in model.table_columns() if not getattr(c, "is_private", False)]
 
     @staticmethod

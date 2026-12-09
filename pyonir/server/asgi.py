@@ -1,19 +1,16 @@
 from __future__ import annotations
 
+import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict
+from typing import Any
 
-from .exceptions import PyonirException
 from pyonir import Pyonir
 
+from .exceptions import PyonirException
 from .request import PyonirASGIRequest, PyonirRoute
 from .response import PyonirASGIResponse
-
-import logging
-from dataclasses import dataclass, field
-from pathlib import Path
-from typing import Any, Callable
 
 logger = logging.getLogger(__name__)
 

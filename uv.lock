@@ -1228,7 +1228,7 @@ wheels = [
 
 [[package]]
 name = "pyonir"
-version = "0.3.5"
+version = "0.3.6"
 source = { editable = "." }
 dependencies = [
     { name = "aiofiles" },
@@ -1264,6 +1264,7 @@ dev = [
 [package.dev-dependencies]
 dev = [
     { name = "pytest-asyncio" },
+    { name = "ruff" },
 ]
 
 [package.metadata]
@@ -1296,7 +1297,10 @@ requires-dist = [
 provides-extras = ["dev"]
 
 [package.metadata.requires-dev]
-dev = [{ name = "pytest-asyncio", specifier = ">=1.5.0" }]
+dev = [
+    { name = "pytest-asyncio", specifier = ">=1.5.0" },
+    { name = "ruff", specifier = ">=0.17.6" },
+]
 
 [[package]]
 name = "pyproject-hooks"

@@ -60,4 +60,5 @@ target-version = "py311"
 [dependency-groups]
 dev = [
     "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.6",
 ]

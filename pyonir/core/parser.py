@@ -4,7 +4,6 @@ from typing import Tuple, Dict, List, Any
 from urllib.parse import urlsplit, urlencode, parse_qsl
 from pathlib import Path
 
-from ..types import PyonirProtocol
 from ..types.common import AppCtx
 from ..utils import get_file_created, open_file, get_attr, extract_parameters
 
@@ -434,15 +433,6 @@ class PyonirFile:
             else FileStatuses.PUBLIC
         )
 
-    # @staticmethod
-    # def process_site_filter(filter_name: str, value: any, kwargs=None):
-    #     from pyonir import Site
-    #
-    #     if not Site or (not Site.SSG_IN_PROGRESS and not Site.server):
-    #         return value
-    #     site_filter = Site.Parsely_Filters.get(filter_name)
-    #     return site_filter(value, kwargs) if site_filter else value
-
     @classmethod
     def load(cls, json_str: str) -> dict:
         """converts parsely string to python dictionary object"""
@@ -459,7 +449,6 @@ class PyonirFile:
         self.data = {}
         self._blob_keys.clear()
         self.deserializer()
-        # self.apply_filters()
         self.extend_data()
 
     def prev_next(self):

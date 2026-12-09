@@ -80,7 +80,7 @@ class PyonirASGIResponse:
 
     def __post_init__(self):
         from ..utils import to_json
-        from ..core.query import Graphiti
+        from ..core.graphiti import Graphiti
 
         if self.request.has_redirect: return
         use_graphiti_model = self.request.query_params.get(Graphiti.QUERY_KEY, "")

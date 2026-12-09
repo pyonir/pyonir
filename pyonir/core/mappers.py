@@ -36,7 +36,7 @@ class UnwrappedType:
     default_fn: Callable | None = None
     column_name: str | None = None
     is_schema: bool = False
-    is_graphiti: bool = False
+    # is_graphiti: bool = False
     is_scalar: bool = False
     is_generated: bool = False
     constraints: tuple = field(default_factory=tuple)
@@ -151,27 +151,12 @@ class UnwrappedType:
                 return coerce_bool(value)
             return self.base(value) if value is not None else None
 
-        if self.is_graphiti:
-            pass
         if self.is_object:
             if self.is_fk and isinstance(value, str):
-                from ..core.parser import LookupFileReference
-                v = value
-                is_kinda_json = value.strip().startswith(('{','['))
-                is_lfr = LookupFileReference.has_ref(v)
-                if is_lfr:
-                    lfr = LookupFileReference.from_ref(v)
-                    v = lfr.resolve(skip_params=bool(lfr.lookup_field))
-                elif is_kinda_json:
-                    try:
-                        v = json.loads(v)
-                    except Exception as e:
-                        pass
-                cls_ins = dto_mapper(v, self.base)
-                if is_lfr and self.is_schema: cls_ins.set_file_path(lfr.path)
+                cls_ins = UnwrappedType.verify_lookup_reference(value, cls=self.base, is_schema=self.is_schema)
                 return cls_ins
 
-            return value #if has_container_type else dto_mapper(value, self.base)
+            return value
 
         if self.is_mapping:
             if not ft_params and has_container_type: return value
@@ -203,6 +188,24 @@ class UnwrappedType:
                 coerced_value.append(_v)
 
             return ft(coerced_value) if is_tuple else coerced_value
+
+    @staticmethod
+    def verify_lookup_reference(value, cls, is_schema: bool = False):
+        from ..core.parser import LookupFileReference
+        v = value
+        is_kinda_json = value.strip().startswith(('{','['))
+        is_lfr = LookupFileReference.has_ref(v)
+        if is_lfr:
+            lfr = LookupFileReference.from_ref(v)
+            v = lfr.resolve(skip_params=bool(lfr.lookup_field))
+        elif is_kinda_json:
+            try:
+                v = json.loads(v)
+            except Exception:
+                pass
+        cls_ins = dto_mapper(v, cls)
+        if is_lfr and is_schema: cls_ins.set_file_path(lfr.path)
+        return cls_ins
 
     @staticmethod
     def extract_metadata(tp):
@@ -272,7 +275,7 @@ class UnwrappedType:
         skip_types: list | None = None,
     ) -> "UnwrappedType":
 
-        from ..core.query import Graphiti
+        # from ..core.query import Graphiti
         from ..schemas import PyonirSchema
 
         # --- Metadata ---
@@ -287,7 +290,7 @@ class UnwrappedType:
 
         is_cls = is_custom_class(tp)
         is_scalar = is_scalar_type(tp)
-        is_graphiti = isinstance(tp, Graphiti)
+        # is_graphiti = isinstance(tp, Graphiti)
         is_schema = (
             issubclass(tp, PyonirSchema)
             if is_cls and not is_union
@@ -349,7 +352,7 @@ class UnwrappedType:
             default_fn=default_fn,
             column_name=column_name,
             is_schema=is_schema,
-            is_graphiti=is_graphiti,
+            # is_graphiti=is_graphiti,
             is_scalar=is_scalar,
             constraints=constraints,
             _default_value=default_value,
@@ -408,12 +411,12 @@ class UnwrappedType:
             kind = "datetime"
 
         elif not is_scalar and (
-            is_graphiti or is_schema or is_cls
+            is_schema or is_cls
         ):
             kind = "object"
 
-            if not is_graphiti:
-                setattr(origin, "__params__", args)
+            # if not is_graphiti:
+            setattr(origin, "__params__", args)
 
         return cls(
             base=origin,
@@ -602,7 +605,7 @@ def lookup_fk(value: str, app_ctx: AppCtx | None = None):
 
 def dto_mapper(input_value: Any, cls: type) -> object:
     from ..core.parser import PyonirFile
-    from ..core.query import Graphiti
+    from ..core.graphiti import Graphiti
 
     is_file = isinstance(input_value, PyonirFile)
     data = input_value.data if is_file else input_value
@@ -610,64 +613,6 @@ def dto_mapper(input_value: Any, cls: type) -> object:
         return cls.create(data)
     dto = UnwrappedType.convert_dto(cls)
     res = dto(**data)
-    return res
-
-def xdto_mapper(input_value: Union[Any, PyonirFile], cls: Union['BaseSchema', UnwrappedType, type]) -> object:
-    from ..schemas import PyonirSchema
-    from ..utils import get_attr, set_attr
-    from ..core.parser import PyonirFile
-
-    is_file = isinstance(input_value, PyonirFile)
-
-    # Normalize output type
-    unwrapped_type: UnwrappedType = cls if isinstance(cls, UnwrappedType) else UnwrappedType.from_type(cls)
-
-    if unwrapped_type.mapper_fn:
-        return unwrapped_type.mapper_fn(input_value)
-
-    if unwrapped_type.is_scalar:
-        return unwrapped_type.coerce_value(input_value)
-
-    if unwrapped_type.is_graphiti:
-        gres = unwrapped_type.base.create(input_value.data if is_file else input_value)
-        return gres.__as_scalr__ or gres
-
-    if unwrapped_type.is_schema or unwrapped_type.is_object:
-        # assign primary fields
-        processed = set()
-
-        cls_args = {"_skip_coerce":True} if unwrapped_type.is_schema else {}
-        field_hints: tuple[UnwrappedType] = unwrapped_type.args
-        alias_keymap = unwrapped_type.base.__alias__ if hasattr(unwrapped_type.base, '__alias__') else {}
-        is_frozen = unwrapped_type.base.__frozen__ if hasattr(unwrapped_type.base, '__frozen__') else False
-
-        # normalize data source
-        nested_key = getattr(cls, '__nested_field__', None)
-        nested_data = get_attr(input_value, nested_key) if nested_key else {}
-        data = get_attr(input_value, 'data') or {}
-        vectors = (nested_data, data, input_value)
-
-        for hint in field_hints:
-            name = hint.column_name
-            if hint.is_private: continue
-            value = None
-            alias_key = get_attr(alias_keymap, name, None)
-            for vector in vectors:
-                value = get_attr(vector, alias_key or name)
-                if value is not None: break
-            value = hint.coerce_value(value, enforce_type=False)
-            set_attr(cls_args, name, value)
-            processed.add(name)
-
-        res: PyonirSchema = unwrapped_type.base(**cls_args)
-
-        if not is_frozen:
-            for key, value in data.items():
-                if isinstance(getattr(cls, key, None), property): continue  # skip properties
-                if not value or key in processed or key[0] == '_': continue  # skip private or declared attributes
-                setattr(res, key, value)
-    else:
-        raise TypeError(f"Unknown mapper type {unwrapped_type}")
     return res
 
 def dict_to_class(data: dict, name: Union[str, callable] = None, deep: bool = True) -> object:

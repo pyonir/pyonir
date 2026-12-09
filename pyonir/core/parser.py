@@ -99,7 +99,8 @@ class LookupFileReference:
 
     def resolve(self, app_ctx: AppCtx | None = None, skip_params: bool = False):
         from ..utils import get_attr, import_module
-        from ..core.query import CollectionQuery, Graphiti, QueryOptions
+        from ..core.query import CollectionQuery, QueryOptions
+        from ..core.graphiti import Graphiti
         from ..services.media_repository import PyonirMedia
         # Ref parameters with model will return a generic model to represent the data value
         filepath = self.path
@@ -481,29 +482,6 @@ class PyonirFile:
             schema = PyonirPage
         res = UnwrappedType.convert_dto(schema or self.schema)
         return res(**self.data)
-        # return dto_mapper(self, schema or self.schema) if (schema or self.schema and self.data) else self.data
-
-    # def to_named_tuple(self):
-    #     """Returns a tuple representation of the file data"""
-    #     from collections import namedtuple
-    #
-    #     file_keys = [
-    #         *self.data.keys(),
-    #         "file_name",
-    #         "file_ext",
-    #         "file_path",
-    #         "file_dirpath",
-    #         "file_dirname",
-    #     ]
-    #     PageTuple = namedtuple("PageTuple", file_keys)
-    #     return PageTuple(
-    #         **self.data,
-    #         file_name=self.file_name,
-    #         file_ext=self.file_ext,
-    #         file_path=self.file_path,
-    #         file_dirpath=self.file_dirpath,
-    #         file_dirname=self.file_dirname,
-    #     )
 
     def to_dict(self, **kwargs):
         """Returns a dictionary representation of the file data"""

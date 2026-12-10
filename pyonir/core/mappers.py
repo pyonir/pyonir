@@ -162,7 +162,7 @@ class UnwrappedType:
                 cls_ins = UnwrappedType.verify_lookup_reference(value, cls=self.base, is_schema=self.is_schema)
                 return cls_ins
 
-            return value
+            return value if has_container_type else dto_mapper(value, self.base)
 
         if self.is_mapping:
             if not ft_params and has_container_type: return value

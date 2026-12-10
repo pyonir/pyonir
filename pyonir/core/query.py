@@ -22,13 +22,13 @@ class BasePagination:
         return iter(self.items)
 
     def to_dict(self, **kwargs) -> dict:
-        from pyonir.utils import json_serial
+        from ..utils import to_dict
         return {
             "limit": self.limit,
             "max_count": self.max_count,
             "curr_page": self.curr_page,
             "page_nums": self.page_nums,
-            "items": [json_serial(item) for item in self.items]
+            "items": (to_dict(item, **kwargs) for item in self.items)
         }
 
 @dataclass

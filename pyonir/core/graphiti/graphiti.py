@@ -45,6 +45,9 @@ class Graphiti:
         if from_data is not _UNSET:
             self._hydrate(from_data)
 
+    @property
+    def data(self): return self._data
+
     @staticmethod
     @lru_cache(maxsize=512)
     def parse_query(query: str) -> tuple[GraphitiQueryField, ...]:
@@ -148,27 +151,10 @@ class Graphiti:
 
         return sorted(set(super().__dir__()) | set(fields))
 
-    @classmethod
-    def _serialize(cls, value: Any) -> Any:
-        """Recursively convert projected objects to plain data."""
-
-        if isinstance(value, Graphiti):
-            return value.to_dict()
-
-        if isinstance(value, Mapping):
-            return {
-                key: cls._serialize(item)
-                for key, item in value.items()
-            }
-
-        if isinstance(value, (list, tuple)):
-            return [cls._serialize(item) for item in value]
-
-        return value
-
-    def to_dict(self) -> Any:
+    def to_dict(self, **kwargs) -> Any:
         """Return the recursively serialized projection."""
-        return self._serialize(self._data)
+        from ...utils import to_dict
+        return to_dict(self, **kwargs)
 
     def value(self) -> Any:
         """Return the underlying hydrated value."""

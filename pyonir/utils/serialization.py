@@ -3,6 +3,9 @@ from __future__ import annotations
 from collections.abc import Callable, Generator
 from typing import Any
 
+from pyonir.core.graphiti import Graphiti
+
+
 # from ..core.parser import PyonirFile
 
 
@@ -67,6 +70,7 @@ def to_dict(ins_obj, **kwargs) -> dict:
     from enum import Enum
 
     from ..core.parser import PyonirFile
+    from ..schemas import PyonirDTO
     from ..utils import get_attr
     kwargs['exclude'] = [*(kwargs.get('exclude') or []), 'file_path', 'file_dirpath',]
     obfuscate: bool = kwargs.get('obfuscate', True)
@@ -94,8 +98,10 @@ def to_dict(ins_obj, **kwargs) -> dict:
     if isinstance(ins_obj, PyonirFile):
         _columns = ins_obj.data.keys()
         res = {key: process_value(key, get_attr(ins_obj.data, key)) for key in _columns if not is_ignored(key) and not obfuscated(key)}
-    elif hasattr(ins_obj, 'table_columns'):
-        _columns = ins_obj.table_columns()
+    elif isinstance(ins_obj, Graphiti):
+        return ins_obj.data
+    elif isinstance(ins_obj, PyonirDTO):
+        _columns = ins_obj.fields()
         res = {uwt.column_name: process_value(uwt.base, get_attr(ins_obj, uwt.column_name)) for uwt in _columns if not is_ignored(uwt.column_name) and not obfuscated(uwt)}
     # save primary key value under a special key for lookup when reconstructing from file
     if include:

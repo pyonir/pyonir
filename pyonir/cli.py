@@ -291,7 +291,7 @@ def pyonir_install(args: argparse.Namespace) -> None:
     destination = (
         project_path
         / INSTALL_DIRECTORIES[args.kind]
-        / repository_name
+        / repository_name.replace('-','_')
     )
 
     install_repository(

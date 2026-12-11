@@ -37,6 +37,7 @@ class Pyonir(PyonirBase):
 
     def __init__(self, app_entrypoint: str | Path | None = None,
                  name: str | None = None,
+                 frontend_dirname: Path | str | None = None,
                  configs: AppConfig | None = None):
         """
         Initializes the Pyonir application context.
@@ -60,6 +61,7 @@ class Pyonir(PyonirBase):
 
         PyonirFile._routes_dirname = self.pages_dirname
         PyonirFile.app = self
+        self.frontend_dirname = str(frontend_dirname) if frontend_dirname is not None else self.frontend_dirname
         self.app_entrypoint: str = app_entrypoint # application main.py file or the initializing file
         self.version = __version__
 

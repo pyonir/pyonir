@@ -99,7 +99,7 @@ class LookupFileReference:
 
     def resolve(self, app_ctx: AppCtx | None = None, skip_params: bool = False):
         from ..core.graphiti import Graphiti
-        from ..core.query import CollectionQuery, QueryOptions
+        from ..core.query import PyonirCollection, QueryOptions
         from ..services.media_repository import PyonirMedia
         from ..utils import get_attr, import_module
         # Ref parameters with model will return a generic model to represent the data value
@@ -136,7 +136,7 @@ class LookupFileReference:
                                          exclude_names=(self.filename, 'index.md'),
                                          force_all=return_all_files
                                          )
-            collection = CollectionQuery(filepath,
+            collection = PyonirCollection(filepath,
                                          app_ctx=app_ctx,
                                          model=model,
                                          query_filter=query_options)
@@ -454,11 +454,11 @@ class PyonirFile:
         self.extend_data()
 
     def prev_next(self):
-        from pyonir.core.query import CollectionQuery
+        from ..core.query import PyonirCollection
 
         if self.is_page or self.is_home or self.is_virtual_catchall_route:
             return None
-        return CollectionQuery.prev_next(self)
+        return PyonirCollection.prev_next(self)
 
     def insert_filter(self, filter_key: str, data_key: str):
         """Adds post processing filters to apply to data value"""

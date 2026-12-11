@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, replace, is_dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -61,6 +61,7 @@ class PyonirMeta(type):
             TypeError: If argument binding or field type validation fails.
         """
         from inspect import Parameter
+        from ..utils import get_attr
         config = schema.__meta_config__
         sig = UnwrappedType.constructor_signature(schema)
         field_columns: list[UnwrappedType] = schema.fields()
@@ -77,6 +78,10 @@ class PyonirMeta(type):
         indx = -1
         coerce_mode = config.coerce or config.strict
         enforce_type = config.strict
+        nested_key = getattr(schema, '__nested_key__', None) # access path to nested target data
+        nested_target = get_attr(kwargs, nested_key) or {}
+        is_frozen = schema.is_frozen()
+
         for field in field_columns:
             name = field.column_name
             param = sig.parameters.get(name) or _default_param
@@ -86,6 +91,8 @@ class PyonirMeta(type):
                 indx+=1
                 if _value is MISSING:
                     _value = (args[indx] if args and indx<_max else MISSING)
+                if _value is MISSING:
+                    _value = nested_target.get(name, MISSING)
                 if field.optional and _value is MISSING:
                     _value = field.default_value
             if _value is MISSING:
@@ -103,13 +110,13 @@ class PyonirMeta(type):
                     _extra_kwargs[name] = value
                 else:
                     _kwargs[name] = value
-
-        _extra_kwargs.update({
-            name: value
-            for name, value in kwargs.items()
-            if name not in field_names
-            and name not in sig.parameters
-        })
+        if not is_frozen:
+            _extra_kwargs.update({
+                name: value
+                for name, value in kwargs.items()
+                if name not in field_names
+                and name not in sig.parameters
+            })
         bound = sig.bind(None, *_args, **_kwargs)
 
         return bound.args[1:], bound.kwargs, _extra_kwargs
@@ -122,12 +129,16 @@ class PyonirDTO(metaclass=PyonirMeta):
     _file_name: str | None = None
     _file_path: Path | None = None
     """absolute file path to write schema instance on disk"""
-
+    _is_frozen: bool = False
+    _is_dataclass: bool = False
     def __init_subclass__(cls,*,
                           coerce: bool | None = None,
                           strict: bool | None = None,
+                          frozen: bool | None = None,
                           file_name: str|None = None, **kwargs):
         super().__init_subclass__(**kwargs)
+        cls._is_frozen = frozen
+        cls._is_dataclass = is_dataclass(cls)
         cls._file_name = file_name
         cls._fields = None
 
@@ -160,6 +171,10 @@ class PyonirDTO(metaclass=PyonirMeta):
         """Serialize the user, excluding sensitive fields by default."""
         from ..utils import to_dict
         return to_dict(self, **kwargs)
+
+    @classmethod
+    def is_frozen(cls):
+        return cls.__dataclass_params__.frozen if cls._is_dataclass else cls._is_frozen
 
     @classmethod
     def fields(cls):

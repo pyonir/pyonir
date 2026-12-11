@@ -14,7 +14,7 @@ from PIL import Image
 from PIL.ImageFile import ImageFile
 
 from ..core.context import get_current_app
-from ..core.query import CollectionQuery
+from ..core.query import PyonirCollection
 from ..plugin import PyonirPlugin
 from ..server.request import PyonirUploadedFile
 from ..types.common import AppCoT
@@ -275,7 +275,7 @@ class PyonirMediaService(PyonirPlugin[AppCoT]):
 
     def get_medias(self, file_type: str) -> list[PyonirMedia]:
         """Retrieves user paginated media files"""
-        files = CollectionQuery(str(self.storage_dirpath), model=PyonirMedia, force_all=True)
+        files = PyonirCollection(str(self.storage_dirpath), model=PyonirMedia, force_all=True)
         return list(files)
 
     def delete_media_dir(self, dir_name: str) -> bool:

@@ -638,7 +638,7 @@ class PyonirASGIRequest(Generic[AppT]):
                     self.process_file_annotations(route_file.data)
                     break
 
-        file = route_file or virtual_route_file
+        file = route_file or virtual_route_file or PyonirFile("")
         return file
 
     def redirect(self, location: str, status_code: int = 303) -> PyonirASGIResponse:

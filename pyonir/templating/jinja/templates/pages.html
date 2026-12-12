@@ -47,7 +47,7 @@
     }
     main {
         margin: 0 auto;
-        /*max-width: 28rem;*/
+        max-width: 40rem;
         display: grid;
         gap: 2.5rem;
         align-items: center;
@@ -412,26 +412,25 @@
 </head>
 <body>
 
-  <div class="page-wrapper">
     <!-- Hero Section -->
     <main>
     <header class="navbar">
       <a href="#" class="brand" aria-label="Python Application Home">
-        <span>{{ page.title or 'Pyonir v'+site.VERSION }}</span>
+        <span>{{ page.title or 'Pyonir v'+site.version }}</span>
       </a>
 
       <div class="badge-status">
         <span class="status-dot"></span>
-        <span>{{ status_code }} {{ request.method }}• {{ request.path }} </span>
+        <span>{{ response_status }} {{ request.method }}• {{ response_status.description }} </span>
       </div>
     </header>
     <article class="hero-content">
 
-      <h1 class="hero-title">Hello, World!</h1>
-      <p class="hero-welcome">
-          Seeing this default template means your pyonir application does not have a <code>frontend/templates/pages.html</code>
-      </p>
+        {% block content %}
+          <h1 class="hero-title">Hello, World!</h1>
         {{ page.content|safe }}
+
+        {% endblock %}
 
       <div class="hero-meta">
         <div class="meta-item">
@@ -442,10 +441,10 @@
             <span >{{ site.name }}</span>
         </div>
       </div>
+        <code>Seeing this default template means your pyonir application does not have a 'frontend/templates/pages.html' file</code>
+
     </article>
     </main>
-
-  </div>
 
 </body>
 </html>

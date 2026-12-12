@@ -2,12 +2,9 @@
 {% block content %}
     <div id="pyonir-error-page">
 
-<h1 class="error-code">{{ status }}</h1>
+<h1 class="error-code">{{ response_status }}</h1>
+<p class="error-message">{{ response_status.description }}</p>
 
-<p class="error-message">
-    Oops, something went wrong.<br>
-    Sorry, we couldn't find your page.
-</p>
 
 <a href="/" class="back-btn">
     <svg width="24" height="24"

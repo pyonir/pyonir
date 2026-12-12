@@ -86,12 +86,13 @@ class PyonirASGIResponse:
         if self.request.has_redirect: return
         use_graphiti_model = self.request.query_params.get(Graphiti.QUERY_KEY, "")
         route_file = self.request.file_route # file-base route
-        is_router = self.request.use_handler #bool(self.request.route_handler)
-        is_json = self.request.is_api or (is_router and self.content is not None)
-        is_404 = route_file and route_file.is_virtual_catchall_route and not is_router
+        is_router = self.request.use_handler
+        is_json = self.request.is_api
+        is_404 = not route_file or (route_file and route_file.is_virtual_catchall_route) and not is_router
+        is_noop = route_file and not route_file.file_exists
         is_static = self.request.is_static
         is_sse = self.request.is_sse
-        _status = ResponseStatus.NOT_FOUND if is_404 or is_static else ResponseStatus.OK
+        _status = ResponseStatus.NOT_FOUND if is_404 or is_noop or is_static else ResponseStatus.OK
         _content_type = ResponseContentType.SSE if is_sse \
             else ResponseContentType.OCTET_STREAM if is_static \
             else ResponseContentType.JSON if is_json \
@@ -101,23 +102,23 @@ class PyonirASGIResponse:
         if not self.content_type: self.content_type = _content_type
         self.status = ResponseStatus(self.status)
         self.headers['Content-Type'] = self.content_type.value
-        self.request.ctx_app.apply_globals({"request": self.request, "status": self.status})
-
-        if route_file:
-            if self.request.file_route_requires:
-                is_valid = any(route_file.data.get(k) for k in self.request.file_route_requires)
-                if not is_valid:
-                    self.status = ResponseStatus.NOT_FOUND
+        self.request.ctx_app.apply_globals({"request": self.request, "response_status": self.status})
 
         if self.content_type == ResponseContentType.SSE:
             from starlette.responses import StreamingResponse
             self.content = StreamingResponse(content=self.content, media_type=str(self.content_type))
             return
 
-        if self.content_type == ResponseContentType.HTML:
-            if self.status == ResponseStatus.NOT_FOUND:
-                route_file.data.update({"template": "40x.html"})
+        if route_file and self.request.file_route_requires:
+            is_valid = any(route_file.data.get(k) for k in self.request.file_route_requires)
+            if not is_valid:
+                self.status = ResponseStatus.NOT_FOUND
 
+        if self.status == ResponseStatus.NOT_FOUND:
+            if is_static: return
+            route_file.data.update({"template": "40x.html", "status_code": self.status})
+
+        if self.content_type == ResponseContentType.HTML:
             self.content = route_file.render_html(self.request)
 
         if self.content_type == ResponseContentType.JSON:

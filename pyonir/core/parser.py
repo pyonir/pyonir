@@ -263,9 +263,39 @@ class PyonirFile:
         self.is_virtual_route = None
         self.is_virtual_catchall_route = False
         self.is_page = None
+        self.is_home = None
         self._retry = []
         # Page specific attributes
-        ctx_name, ctx_url, contents_dirpath, ssg_path, datastore_path = app_ctx or (
+        self.discover_url(file_path)
+
+        # process file data
+        self.deserializer()
+        # Post-processing
+        self.extend_data()
+        self.apply_renderer()
+        file_cache.add(self)
+
+    @classmethod
+    def from_cache(cls, file_path: str, app_ctx: "AppCtx" = None,
+                model: object = None,
+                text_string: str = None):
+        from .cache import file_cache
+        cache_file = file_cache.read(file_path)
+        if cache_file and model:
+            cache_file.schema = model
+        return cache_file or cls(file_path=file_path, app_ctx=app_ctx, model=model, text_string=text_string)
+
+    @property
+    def file_path(self):
+        return self._file_path
+
+    @property
+    def file_dirpath(self):
+        return self._file_dirpath
+
+    def discover_url(self, file_path: str):
+        if not file_path: return
+        ctx_name, ctx_url, contents_dirpath, ssg_path, datastore_path = self.app_ctx or (
             "", "", None, None, None
         )
         file_path = Path(file_path)
@@ -325,31 +355,6 @@ class PyonirFile:
 
                 self.data["url"] = url
                 self.data["slug"] = slug
-
-        # process file data
-        self.deserializer()
-        # Post-processing
-        self.extend_data()
-        self.apply_renderer()
-        file_cache.add(self)
-
-    @classmethod
-    def from_cache(cls, file_path: str, app_ctx: "AppCtx" = None,
-                model: object = None,
-                text_string: str = None):
-        from .cache import file_cache
-        cache_file = file_cache.read(file_path)
-        if cache_file and model:
-            cache_file.schema = model
-        return cache_file or cls(file_path=file_path, app_ctx=app_ctx, model=model, text_string=text_string)
-
-    @property
-    def file_path(self):
-        return self._file_path
-
-    @property
-    def file_dirpath(self):
-        return self._file_dirpath
 
     def retry_virtual(self, target_route: str = None):
         """Replays deserializing line with new values"""
@@ -471,7 +476,7 @@ class PyonirFile:
         from ..core.page import PyonirPage
         if self.is_page and schema is None:
             schema = PyonirPage
-        res = UnwrappedType.convert_dto(schema or self.schema)
+        res = UnwrappedType.convert_dto(schema or self.schema or PyonirPage)
         return res(**self.data)
 
     def to_dict(self, **kwargs):

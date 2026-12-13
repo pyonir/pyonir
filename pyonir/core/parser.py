@@ -386,6 +386,7 @@ class PyonirFile:
         for render_func, render_props, render_app in render_map:
             for prop in render_props:
                 prop_value = get_attr(self.data, prop)
+                if prop_value is None: continue
                 extra_context = {"page": self.data}
                 rendered_prop_value = render_func(prop_value, extra_context)
                 # assign new value to data
@@ -487,9 +488,9 @@ class PyonirFile:
     def render_html(self, req) -> str:
         """Renders and html output"""
         app_ctx = req.ctx_app
+        self.apply_renderer(req.file_route_renderers)
         page = self.to_schema()
         app_ctx.apply_globals({"prevNext": self.prev_next, "page": page, "request": req})
-        self.apply_renderer(req.file_route_renderers)
         html = app_ctx.template_environment.get_template(page.template).render()
         return html
 

@@ -1,4 +1,5 @@
 import csscompressor
+from rjsmin import jsmin
 from jinja2 import nodes
 from jinja2.ext import Extension
 
@@ -83,8 +84,8 @@ class IncludeOnceExtension(Extension):
         try:
             if ext == "css" and csscompressor:
                 return csscompressor.compress(content)
-            elif ext == "js" and js_minify:
-                return js_minify(content)
+            elif ext == "js" and jsmin:
+                return jsmin(content)
         except Exception:
             pass
         return content

@@ -1,6 +1,6 @@
 import sqlite3
 
-from pyonir import PyonirDatabaseService
+from pyonir import PyonirDatabaseManager
 
 from .conftest import Country
 
@@ -62,7 +62,7 @@ def test_upsert(mock_db, mock_user):
 
 def test_database_connection(mock_app):
     """Establish and close a database connection."""
-    db = PyonirDatabaseService(mock_app)
+    db = PyonirDatabaseManager(mock_app)
     db.set_driver("sqlite").connect()
 
     try:

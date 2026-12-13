@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Generic, Self, TypeVar, cast
 
 from ..core.configs import EXTENSIONS, VIRTUAL_ROUTES_FILENAME
-from ..utils import set_attr
+from ..utils import set_attr, load_env
 from .common import AppCoT, AppCtx
 
 if TYPE_CHECKING:
@@ -20,25 +20,20 @@ T = TypeVar("T")
 class AppConfig:
     """Default Pyonir application configuration."""
 
-    def add(self, key: str, value: Any, is_nested: bool = False) -> None:
-        """Adds a configuration value to the environment settings."""
-        set_attr(self, key, value)
-
-    @classmethod
-    def from_path(
-        cls,
-        path: str | Path = ".env",
-        as_model: type[T] | AppCtx | None = None,
-    ) -> Self | T:
+    def __init__(self, path: str | Path, app_ctx: AppCtx = None, to_model: type[T] = None):
         from ..core.parser import PyonirFile
         from ..utils import dict_to_class, load_env
         path = Path(path)
+        is_env = path.name.startswith('.')
 
-        if path.exists() and path.name.endswith(EXTENSIONS['file']):
-            f = PyonirFile(path, app_ctx=as_model)
-            return cast(T, dict_to_class(f.data))
+        data = load_env(path) if is_env else \
+        dict_to_class(PyonirFile(str(path), app_ctx=app_ctx, model=to_model).data)
+        self.add(path.stem, data)
 
-        return cast(T, load_env(path, as_model=as_model))
+    def add(self, key: str, value: Any) -> None:
+        """Adds a configuration value to the environment settings."""
+        set_attr(self, key, value)
+
 
 
 class EnvConfig(AppConfig):
@@ -47,7 +42,9 @@ class EnvConfig(AppConfig):
     This class defines all required configuration fields for the application,
     including feature flags and database connection settings.
     """
-
+    @classmethod
+    def from_file(cls, path):
+        return load_env(path, as_model=cls)
 
 
 class PyonirBase(Generic[AppCoT]):

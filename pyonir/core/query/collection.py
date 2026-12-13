@@ -19,7 +19,7 @@ class QueryOptions:
     include_names: tuple[str, ...] = ()
     exclude_names: tuple[str, ...] = ()
     exclude_dirs: tuple[str, ...] = ()
-    force_all: bool = True
+    force_all: bool = False
 
 
 def query_fs(
@@ -210,12 +210,12 @@ class PyonirCollection:
 
         # Tuple sorting keeps None values at the end in both directions.
         if value is None:
-            return (1, 0)
+            return 1, 0
 
         if self.order_dir == "desc":
-            return (0, _Descending(value))
+            return 0, _Descending(value)
 
-        return (0, value)
+        return 0, value
 
     # ---------------------------------------------------------
     # Internal collection handling
@@ -233,10 +233,7 @@ class PyonirCollection:
             for filter_func in self._filters:
                 items = list(filter(filter_func, items))
 
-            self.sorted_files = SortedList(
-                items,
-                key=self.sorting_key,
-            )
+            self.sorted_files = SortedList(items, key=self.sorting_key)
 
             self.max_count = len(self.sorted_files)
 

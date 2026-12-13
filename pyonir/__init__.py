@@ -14,7 +14,7 @@ from .server import (
     route,
 )
 from .services import (
-    PyonirDatabaseService,
+    PyonirDatabaseManager,
     PyonirMedia,
     PyonirMediaService,
     PyonirService,
@@ -34,7 +34,7 @@ __all__ = [
     "PyonirAuthService",
     "PyonirAuthUser",
     "PyonirDTO",
-    "PyonirDatabaseService",
+    "PyonirDatabaseManager",
     "PyonirException",
     "PyonirMedia",
     "PyonirMediaService",

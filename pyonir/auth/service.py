@@ -4,10 +4,11 @@ from abc import ABC
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, Generic
 
 from ..schemas import PyonirSchema
 from ..schemas.column_types import index, unique
+from ..types.common import AppCoT
 
 
 class PermissionLevel(str):
@@ -150,20 +151,16 @@ class PyonirAuthUser(PyonirSchema, file_name="account.json"):
         return to_dict(self, **kwargs)
 
 
-class PyonirAuthService(ABC):
+class PyonirAuthService(Generic[AppCoT]):
     USER_MODEL: any = None
 
-    def __init__(self, app: Pyonir):
+    def __init__(self, app: AppCoT):
         PyonirAuthService.USER_MODEL = PyonirAuthUser
         self._app = app
 
     @property
-    def pyonir_app(self) -> Pyonir:
+    def pyonir_app(self) -> AppCoT:
         return self._app
-
-    @property
-    def db_service(self):
-        return self.pyonir_app.data_services
 
     def authenticate(self, request: PyonirASGIRequest) -> None | PyonirAuthUser:
         from .security import AuthMethod
@@ -234,9 +231,6 @@ class PyonirAuthService(ABC):
         secure_password = request.security.password_service.hash(password)
         uid = generate_user_id(email=email, secret=self.pyonir_app.salt)
         user_name = email.split('@')[0]
-        new_usr_acct: PyonirAuthUser = self.USER_MODEL(uid=uid, email=email, password=secure_password,
+        new_usr: PyonirAuthUser = self.USER_MODEL(uid=uid, email=email, password=secure_password,
                                                        username=user_name)
-        app_db: PyonirDatabaseService = self.pyonir_app.data_services
-        app_db.save_to_file_system(new_usr_acct, update=True)
-        eusr = PyonirAuthUser.from_file(new_usr_acct.file_path, app_ctx=self.pyonir_app.app_ctx)
-        return new_usr_acct
+        return new_usr

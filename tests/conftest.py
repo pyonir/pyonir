@@ -7,10 +7,10 @@ import pytest
 from pyonir import PyonirSchema
 from pyonir.core.parser import PyonirFile
 from pyonir.schemas.column_types import pk
-from pyonir.services.data_repository import PyonirDatabaseService
+from pyonir import PyonirDatabaseManager
 
 
-class PyonirMockDataBaseService(PyonirDatabaseService, ABC): ...
+class PyonirMockDataBaseService(PyonirDatabaseManager, ABC): ...
 
 
 def pytest_configure(config):
@@ -72,7 +72,7 @@ def mock_app():
 
 @pytest.fixture(scope="function")
 def mock_db(mock_app, mock_user):
-    db = PyonirDatabaseService(mock_app)
+    db = PyonirDatabaseManager(mock_app)
     db.set_driver("sqlite")
 
     try:

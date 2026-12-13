@@ -20,7 +20,7 @@ from sqlalchemy.dialects import sqlite
 from ..core.mappers import dto_mapper
 from ..core.query import query_fs
 from ..schemas import PyonirSchema
-from ..schemas.sql_generator import SQLGenerator
+from .generator import SQLGenerator
 from ..utils import create_file
 
 if TYPE_CHECKING:
@@ -51,7 +51,7 @@ class DatabaseConfig:
 class PyonirDBQuery:
     """Builds SQL string."""
 
-    def __init__(self, db_service: PyonirDatabaseService):
+    def __init__(self, db_service: PyonirDatabaseManager):
         self.db_service = db_service
         self.reset()
 
@@ -525,8 +525,106 @@ class PyonirDBQuery:
         )
 
 
+class PyonirDatabaseMigrator:
+    # Database Migrations
 
-class PyonirDatabaseService:
+    def __init__(self, app):
+        self._migrations_dirpath: Path = app.backend_dirpath / 'sqlbase'
+
+    @property
+    def migrations_dirpath(self):
+        """Directory path to sql migration scripts"""
+        return self._migrations_dirpath
+
+    def migrate(self):
+        """Executes all sql files within the sqlbase directory or custom directory"""
+        sql_files = query_fs(
+            os.path.join(
+                self.pyonir_app.backend_dirpath,
+                "sqlbase",
+            ),
+            model="path",
+            name_pattern="*.sql",
+            exclude_dirs=("@migrated", "@schemas"),
+        )
+
+        for sql_file in sql_files:
+            self.sql_migrate(
+                os.path.basename(sql_file),
+                os.path.dirname(sql_file),
+            )
+
+        return self
+
+    def seed(self, entity: type[PyonirSchema]):
+        """Gathers entity json from storage and seeds into local database"""
+        data_path = (
+            Path(self.pyonir_app.datastore_dirpath)
+            / self.sqla.name(entity)
+        )
+
+        models = query_fs(
+            str(data_path),
+            name_pattern=entity._file_name or "*.json",
+            model=entity,
+        )
+
+        for model in models:
+            self.upsert(model)
+
+        return self
+
+    def sql_migrate(self, sql: str, sql_dirpath: str | None = None):
+        """Executes a sql file and creates a migrated directory of executed sql file names"""
+        from ..utils import open_file
+
+        connection = self._require_connection()
+
+        directory = Path(
+            sql_dirpath
+            or (
+                Path(self.pyonir_app.backend_dirpath)
+                / "sqlbase"
+            )
+        )
+
+        migrated = directory / "@migrated"
+        source = directory / sql
+        marker = migrated / sql
+
+        if marker.exists() or not source.exists():
+            return self
+
+        migrated.mkdir(parents=True, exist_ok=True)
+
+        script = open_file(str(source))
+        cursor = connection.cursor()
+
+        try:
+            # Migration scripts should not contain their own
+            # transaction-control statements.
+            cursor.executescript(
+                "BEGIN;\n" + script + "\n;COMMIT;"
+            )
+
+        except Exception:
+            connection.rollback()
+            logging.exception(
+                "Migration failed: %s",
+                source,
+            )
+            raise
+
+        finally:
+            cursor.close()
+
+        # Mark only successfully completed migrations.
+        marker.touch()
+
+        return self
+
+
+class PyonirDatabaseManager(PyonirDatabaseMigrator):
     """Database service with env-based config.
 
     Uses SQLAlchemy Core for schema and statement generation while
@@ -536,6 +634,7 @@ class PyonirDatabaseService:
     _drivers = Driver
 
     def __init__(self, app: Pyonir) -> None:
+        super().__init__(app)
         from ..utils import get_attr
 
         db_env_configs = get_attr(app.env, "database") or {}
@@ -549,13 +648,7 @@ class PyonirDatabaseService:
         self._dbconfig =  dto_mapper(db_env_configs, DatabaseConfig)
 
         self._schemas = set()
-        self._parent_db: PyonirDatabaseService | None = None
-        self._migrations_dirpath: Path = app.backend_dirpath / 'sqlbase'
-
-    @property
-    def migrations_dirpath(self):
-        """Directory path to sql migration scripts"""
-        return self._migrations_dirpath
+        self._parent_db: PyonirDatabaseManager | None = None
 
     @property
     def query(self) -> PyonirDBQuery:
@@ -652,13 +745,13 @@ class PyonirDatabaseService:
             f"{auth_creds}{host}{port}/{self.db_name}"
         )
 
-    def use(self, db_url: str) -> PyonirDatabaseService:
+    def use(self, db_url: str) -> PyonirDatabaseManager:
         """Creates New database service instance using the given database URL."""
         driver, database, host, port, username, password = (
             self.parse_db_url(db_url)
         )
 
-        dbc = PyonirDatabaseService(self.pyonir_app)
+        dbc = PyonirDatabaseManager(self.pyonir_app)
         dbc.set_driver(driver)
 
         dbc._dbconfig.host = host
@@ -718,7 +811,7 @@ class PyonirDatabaseService:
         """Wait up to 5 seconds (5000ms) for write locks to clear before raising an error."""
         return self._pragma("PRAGMA busy_timeout=5000")
 
-    def set_driver(self, driver: str) -> PyonirDatabaseService:
+    def set_driver(self, driver: str) -> PyonirDatabaseManager:
         """Set the active database driver."""
         driver = Driver(
             "postgres" if driver == "postgresql" else driver
@@ -730,7 +823,7 @@ class PyonirDatabaseService:
 
         return self
 
-    def set_dbname(self, name: str) -> PyonirDatabaseService:
+    def set_dbname(self, name: str) -> PyonirDatabaseManager:
         """Set the logical database name."""
         if name != self.db_name:
             self.disconnect()
@@ -738,13 +831,15 @@ class PyonirDatabaseService:
 
         return self
 
-    def set_datastore_path(self, path: str) -> PyonirDatabaseService:
+    def set_datastore_path(self, path: str) -> PyonirDatabaseManager:
         """Set the directory used for database persistence."""
         if path != self._datastore_dirpath:
             self.disconnect()
             self._datastore_dirpath = path
 
         return self
+
+
 
     # --- Database operations ---
 
@@ -764,10 +859,7 @@ class PyonirDatabaseService:
             "and File System."
         )
 
-    def build_tables_from_models(
-        self,
-        models: Iterable[type[PyonirSchema]],
-    ):
+    def build_tables_from_models(self, models: Iterable[type[PyonirSchema]]):
         """Create tables in the database from a list of models."""
         self._require_connection()
         visited = set()
@@ -834,98 +926,7 @@ class PyonirDatabaseService:
             self.save_schema_sql(model, dir_path=dir_path)
         return self
 
-    def get_existing_columns(self, table_name: str) -> dict[str, str]:
-        """Return existing table columns and their SQL types."""
-        rows = self.execute_sql(
-            "SELECT * FROM pragma_table_info(?)",
-            params=(table_name,),
-            fetch_all=True,
-        )
-
-        return {
-            row["name"]: row["type"]
-            for row in rows
-        }
-
-    @staticmethod
-    def _quote_identifier(name: str) -> str:
-        """Quote a SQLite table or column identifier."""
-        if not isinstance(name, str) or not name or "\x00" in name:
-            raise ValueError(f"Invalid SQL identifier: {name!r}")
-
-        return '"' + name.replace('"', '""') + '"'
-
-    def rename_table_columns(
-        self,
-        table_name: str,
-        rename_map: dict,
-    ):
-        """
-        Renames columns in database schema table
-        :param table_name: database table
-        :param rename_map: dict with key as existing column name and value as the new name
-        :return:
-        """
-        existing = self.get_existing_columns(table_name)
-        table = self._quote_identifier(table_name)
-
-        for old_name, new_name in rename_map.items():
-            if old_name not in existing or new_name in existing:
-                continue
-
-            old = self._quote_identifier(old_name)
-            new = self._quote_identifier(new_name)
-
-            self.execute_sql(
-                f"ALTER TABLE {table} "
-                f"RENAME COLUMN {old} TO {new}"
-            )
-
-            existing[new_name] = existing.pop(old_name)
-
-            logging.info(
-                "[RENAME] %s → %s",
-                old_name,
-                new_name,
-            )
-
-    def add_table_columns(
-        self,
-        table_name: str,
-        column_map: dict,
-    ):
-        """
-        Adds new table column in database schema table
-        :param table_name: database table
-        :param column_map: dict with key as column name and value as the type
-        :return:
-        """
-        existing = self.get_existing_columns(table_name)
-        table = self._quote_identifier(table_name)
-
-        for name, dtype in column_map.items():
-            if name in existing:
-                continue
-
-            column = self._quote_identifier(name)
-
-            # dtype must be trusted schema metadata, not request input.
-            self.execute_sql(
-                f"ALTER TABLE {table} "
-                f"ADD COLUMN {column} {dtype}"
-            )
-
-            logging.info(
-                "[ADD] Column '%s' added (%s)",
-                name,
-                dtype,
-            )
-
-    def get_pk(
-        self,
-        table: str,
-        with_columns: bool = False,
-    ):
+    def get_pk(self, table: str, with_columns: bool = False):
         """Returns the primary key column name of the table.
 
         Composite primary keys are returned as ordered tuples.
@@ -962,10 +963,7 @@ class PyonirDatabaseService:
             "__pk__": primary_key,
         }
 
-    def has_table(
-        self,
-        entity: type[PyonirSchema] | str,
-    ) -> bool:
+    def has_table(self, entity: type[PyonirSchema] | str) -> bool:
         """checks if table exists"""
         name = (
             entity
@@ -982,151 +980,9 @@ class PyonirDatabaseService:
             )
         )
 
-    @staticmethod
-    def parse_db_url(
-        db_url: str,
-    ) -> tuple[str, str, str | None, int | None, str | None, str | None,]:
-        """
-        Parse a database URL into its components.
-        """
-        if db_url == ":memory:":
-            return Driver.MEMORY, db_url, None, None, None, None
 
-        parsed = urlparse(db_url)
-        driver = parsed.scheme
 
-        if driver == Driver.SQLITE:
-            if parsed.path == "/:memory:":
-                return (driver, ":memory:", None, None, None, None,)
-
-            if db_url.startswith("sqlite:////"):
-                database = "/" + parsed.path.lstrip("/")
-            else:
-                database = parsed.path.lstrip("/")
-
-            return (driver, unquote(database), None, None, None, None,)
-
-        username = (unquote(parsed.username) if parsed.username else None)
-
-        password = (
-            unquote(parsed.password)
-            if parsed.password
-            else None
-        )
-
-        database = unquote(parsed.path.lstrip("/"))
-
-        return (driver, database, parsed.hostname, parsed.port, username, password,)
-
-    def migrate(self):
-        """Executes all sql files within the sqlbase directory or custom directory"""
-        sql_files = query_fs(
-            os.path.join(
-                self.pyonir_app.backend_dirpath,
-                "sqlbase",
-            ),
-            model="path",
-            name_pattern="*.sql",
-            exclude_dirs=("@migrated", "@schemas"),
-        )
-
-        for sql_file in sql_files:
-            self.sql_migrate(
-                os.path.basename(sql_file),
-                os.path.dirname(sql_file),
-            )
-
-        return self
-
-    def seed(self, entity: type[PyonirSchema]):
-        """Gathers entity json from storage and seeds into local database"""
-        data_path = (
-            Path(self.pyonir_app.datastore_dirpath)
-            / self.sqla.name(entity)
-        )
-
-        models = query_fs(
-            str(data_path),
-            name_pattern=entity._file_name or "*.json",
-            model=entity,
-        )
-
-        for model in models:
-            self.upsert(model)
-
-        return self
-
-    def sql_migrate(
-        self,
-        sql: str,
-        sql_dirpath: str | None = None,
-    ):
-        """Executes a sql file and creates a migrated directory of executed sql file names"""
-        from ..utils import open_file
-
-        connection = self._require_connection()
-
-        directory = Path(
-            sql_dirpath
-            or (
-                Path(self.pyonir_app.backend_dirpath)
-                / "sqlbase"
-            )
-        )
-
-        migrated = directory / "@migrated"
-        source = directory / sql
-        marker = migrated / sql
-
-        if marker.exists() or not source.exists():
-            return self
-
-        migrated.mkdir(parents=True, exist_ok=True)
-
-        script = open_file(str(source))
-        cursor = connection.cursor()
-
-        try:
-            # Migration scripts should not contain their own
-            # transaction-control statements.
-            cursor.executescript(
-                "BEGIN;\n" + script + "\n;COMMIT;"
-            )
-
-        except Exception:
-            connection.rollback()
-            logging.exception(
-                "Migration failed: %s",
-                source,
-            )
-            raise
-
-        finally:
-            cursor.close()
-
-        # Mark only successfully completed migrations.
-        marker.touch()
-
-        return self
-
-    def _require_connection(self) -> sqlite3.Connection:
-        """Return an established SQLite connection."""
-        self.connect()
-
-        if self.connection is None:
-            raise RuntimeError(
-                "Database connection is not established."
-            )
-
-        return self.connection
-
-    def execute_sql(
-        self,
-        sql: str,
-        params: tuple | dict | None = None,
-        fetch_one: bool = False,
-        fetch_all: bool = False,
-    ):
+    def execute_sql(self, sql: str, params: tuple | dict | None = None, fetch_one: bool = False, fetch_all: bool = False):
         """
         Execute a raw SQL query safely against the SQLite database.
 
@@ -1168,45 +1024,6 @@ class PyonirDatabaseService:
 
         finally:
             cursor.close()
-
-    @staticmethod
-    def _execute_statement(
-        cursor: sqlite3.Cursor,
-        statement,
-        params: dict | None = None,
-    ):
-        """Execute a SQLAlchemy Core statement using a SQLite cursor.
-
-        Applies positional parameter ordering and dialect-specific
-        bind processors before executing the compiled statement.
-        """
-        dialect = sqlite.dialect()
-
-        compiled = statement.compile(dialect=dialect)
-        bound = compiled.construct_params(params or {})
-
-        values = []
-
-        for key in compiled.positiontup or ():
-            value = bound[key]
-            bind = compiled.binds[key]
-
-            processor = (
-                bind.type
-                .dialect_impl(dialect)
-                .bind_processor(dialect)
-            )
-
-            values.append(
-                processor(value)
-                if processor
-                else value
-            )
-
-        return cursor.execute(
-            str(compiled),
-            values,
-        )
 
     def destroy(self):
         """Destroy the database or datastore."""
@@ -1298,34 +1115,7 @@ class PyonirDatabaseService:
 
         return self
 
-    @staticmethod
-    def save_to_file_system(
-        entity: PyonirSchema,
-        filepath: Path | None = None,
-        update: bool = False,
-    ) -> str:
-        """Persist an entity to filesystem storage."""
-        if not isinstance(entity, PyonirSchema):
-            raise TypeError(
-                f"entity must be PyonirSchema, got "
-                f"{type(entity).__name__}: {entity}"
-            )
-
-        if filepath:
-            entity.set_file_path(filepath)
-
-        if not update and entity.file_path.exists():
-            raise FileExistsError(
-                f"File already exists: {entity.file_path}"
-            )
-
-        return entity.save_to_file()
-
-    def schema_params(
-        self,
-        entity: PyonirSchema,
-        as_upsert: bool = False,
-    ):
+    def schema_params(self, entity: PyonirSchema):
         """Returns all schema columns with parameter values.
 
         Parameter extraction does not perform database writes.
@@ -1344,6 +1134,199 @@ class PyonirDatabaseService:
         ]
 
         return keys, values
+
+    def upsert(self, entity: PyonirSchema, *, conflict_cols: Iterable[str] | None = None) -> Any:
+        """Insert or update an entity using a primary or unique constraint.
+
+        Defaults to the primary key when conflict columns are
+        not explicitly provided.
+        """
+        return self.insert(
+            entity,
+            as_upsert=True,
+            conflict_cols=conflict_cols,
+        )
+
+    def insert(self, entity: PyonirSchema, as_upsert: bool = False, *, conflict_cols: Iterable[str] | None = None,) -> Any:
+        """Persist an entity and its foreign-key relationships.
+
+        All nested writes share the same database transaction.
+        Returns a scalar primary key or a composite primary-key tuple.
+        """
+        if not isinstance(entity, PyonirSchema):
+            raise TypeError(
+                f"entity must be PyonirSchema: "
+                f"{type(entity)}: {entity} was provided."
+            )
+
+        if isinstance(conflict_cols, str):
+            conflict_cols = (conflict_cols,)
+
+        if conflict_cols is not None and not as_upsert:
+            raise ValueError(
+                "Conflict columns are only supported for UPSERT"
+            )
+
+        connection = self._require_connection()
+        cursor = connection.cursor()
+
+        identities = []
+
+        try:
+            identity = self._persist(
+                cursor,
+                entity,
+                as_upsert=as_upsert,
+                conflict_cols=conflict_cols,
+                identities=identities,
+                active=set(),
+                persisted={},
+            )
+
+            connection.commit()
+
+        except Exception:
+            connection.rollback()
+            raise
+
+        finally:
+            cursor.close()
+
+        for instance, primary_key in identities:
+            instance.set_primary_key(primary_key)
+
+        return identity
+
+    def find(self, entity: type[PyonirSchema], options: dict | None = None) -> Iterator[Any]:
+        """Find entity rows using entity's table name and options."""
+        options = options or {}
+
+        query = (
+            self.query
+            .table(entity)
+            .select(options.get("select"))
+            .join_all(
+                kind=options.get("join_kind", "LEFT")
+            )
+            .where(
+                options.get("where"),
+                params=options.get("params"),
+            )
+        )
+
+        if options.get("limit") is not None:
+            query.limit(options["limit"])
+
+        return query.execute()
+
+    def delete(self, entity: type[PyonirSchema], options: dict | None = None) -> bool:
+        """Delete entity rows using entity's table name and options."""
+        options = options or {}
+        conditions = options.get("where")
+
+        if not conditions and not options.get("allow_all"):
+            raise ValueError(
+                "DELETE requires conditions or allow_all=True"
+            )
+
+        result = (
+            self.query
+            .delete(entity)
+            .where(
+                conditions,
+                params=options.get("params"),
+            )
+            .execute()
+        )
+
+        return any(result)
+
+
+    @staticmethod
+    def _execute_statement(cursor: sqlite3.Cursor, statement, params: dict | None = None):
+        """Execute a SQLAlchemy Core statement using a SQLite cursor.
+
+        Applies positional parameter ordering and dialect-specific
+        bind processors before executing the compiled statement.
+        """
+        dialect = sqlite.dialect()
+
+        compiled = statement.compile(dialect=dialect)
+        bound = compiled.construct_params(params or {})
+
+        values = []
+
+        for key in compiled.positiontup or ():
+            value = bound[key]
+            bind = compiled.binds[key]
+
+            processor = (
+                bind.type
+                .dialect_impl(dialect)
+                .bind_processor(dialect)
+            )
+
+            values.append(
+                processor(value)
+                if processor
+                else value
+            )
+
+        return cursor.execute(
+            str(compiled),
+            values,
+        )
+
+    @staticmethod
+    def save_to_file_system(entity: PyonirSchema, filepath: Path | None = None, update: bool = False) -> str:
+        """Persist an entity to filesystem storage."""
+        if not isinstance(entity, PyonirSchema):
+            raise TypeError(
+                f"entity must be PyonirSchema, got "
+                f"{type(entity).__name__}: {entity}"
+            )
+
+        if filepath:
+            entity.set_file_path(filepath)
+
+        if not update and entity.file_path.exists():
+            raise FileExistsError(
+                f"File already exists: {entity.file_path}"
+            )
+
+        return entity.save_to_file()
+
+    @staticmethod
+    def parse_db_url(db_url: str) -> tuple[str, str, str | None, int | None, str | None, str | None,]:
+        """ Parse a database URL into its components. """
+        if db_url == ":memory:":
+            return Driver.MEMORY, db_url, None, None, None, None
+
+        parsed = urlparse(db_url)
+        driver = parsed.scheme
+
+        if driver == Driver.SQLITE:
+            if parsed.path == "/:memory:":
+                return (driver, ":memory:", None, None, None, None,)
+
+            if db_url.startswith("sqlite:////"):
+                database = "/" + parsed.path.lstrip("/")
+            else:
+                database = parsed.path.lstrip("/")
+
+            return (driver, unquote(database), None, None, None, None,)
+
+        username = (unquote(parsed.username) if parsed.username else None)
+
+        password = (
+            unquote(parsed.password)
+            if parsed.password
+            else None
+        )
+
+        database = unquote(parsed.path.lstrip("/"))
+
+        return driver, database, parsed.hostname, parsed.port, username, password
 
     @staticmethod
     def _identity(row, table: sa.Table):
@@ -1371,13 +1354,18 @@ class PyonirDatabaseService:
 
         return values[0] if len(values) == 1 else tuple(values)
 
-    def _find_identity(
-        self,
-        cursor: sqlite3.Cursor,
-        table: sa.Table,
-        columns: Iterable[str],
-        params: dict,
-    ):
+    def _require_connection(self) -> sqlite3.Connection:
+        """Return an established SQLite connection."""
+        self.connect()
+
+        if self.connection is None:
+            raise RuntimeError(
+                "Database connection is not established."
+            )
+
+        return self.connection
+
+    def _find_identity(self, cursor: sqlite3.Cursor, table: sa.Table, columns: Iterable[str], params: dict):
         """Resolve an existing primary key using a complete constraint.
 
         Used when an UPSERT produces no RETURNING row because
@@ -1517,254 +1505,4 @@ class PyonirDatabaseService:
         finally:
             active.remove(object_id)
 
-    def upsert(self, entity: PyonirSchema, *, conflict_cols: Iterable[str] | None = None) -> Any:
-        """Insert or update an entity using a primary or unique constraint.
 
-        Defaults to the primary key when conflict columns are
-        not explicitly provided.
-        """
-        return self.insert(
-            entity,
-            as_upsert=True,
-            conflict_cols=conflict_cols,
-        )
-
-    def insert(self, entity: PyonirSchema, as_upsert: bool = False, *, conflict_cols: Iterable[str] | None = None,) -> Any:
-        """Persist an entity and its foreign-key relationships.
-
-        All nested writes share the same database transaction.
-        Returns a scalar primary key or a composite primary-key tuple.
-        """
-        if not isinstance(entity, PyonirSchema):
-            raise TypeError(
-                f"entity must be PyonirSchema: "
-                f"{type(entity)}: {entity} was provided."
-            )
-
-        if isinstance(conflict_cols, str):
-            conflict_cols = (conflict_cols,)
-
-        if conflict_cols is not None and not as_upsert:
-            raise ValueError(
-                "Conflict columns are only supported for UPSERT"
-            )
-
-        connection = self._require_connection()
-        cursor = connection.cursor()
-
-        identities = []
-
-        try:
-            identity = self._persist(
-                cursor,
-                entity,
-                as_upsert=as_upsert,
-                conflict_cols=conflict_cols,
-                identities=identities,
-                active=set(),
-                persisted={},
-            )
-
-            connection.commit()
-
-        except Exception:
-            connection.rollback()
-            raise
-
-        finally:
-            cursor.close()
-
-        for instance, primary_key in identities:
-            instance.set_primary_key(primary_key)
-
-        return identity
-
-    def find(
-        self,
-        entity: type[PyonirSchema],
-        options: dict | None = None,
-    ) -> Iterator[Any]:
-        """Find entity rows using entity's table name and options."""
-        options = options or {}
-
-        query = (
-            self.query
-            .table(entity)
-            .select(options.get("select"))
-            .join_all(
-                kind=options.get("join_kind", "LEFT")
-            )
-            .where(
-                options.get("where"),
-                params=options.get("params"),
-            )
-        )
-
-        if options.get("limit") is not None:
-            query.limit(options["limit"])
-
-        return query.execute()
-
-    def delete(
-        self,
-        entity: type[PyonirSchema],
-        options: dict | None = None,
-    ) -> bool:
-        """Delete entity rows using entity's table name and options."""
-        options = options or {}
-        conditions = options.get("where")
-
-        if not conditions and not options.get("allow_all"):
-            raise ValueError(
-                "DELETE requires conditions or allow_all=True"
-            )
-
-        result = (
-            self.query
-            .delete(entity)
-            .where(
-                conditions,
-                params=options.get("params"),
-            )
-            .execute()
-        )
-
-        return any(result)
-
-    def patch(
-        self,
-        entity: PyonirSchema,
-        data: dict,
-    ) -> Any:
-        """Patch entity row using table primary key.
-
-        Updates supplied fields without inserting a new record.
-        """
-        keys = self.sqla.primary_keys(entity)
-
-        values = tuple(
-            getattr(entity, key, None)
-            for key in keys
-        )
-
-        if any(value is None for value in values):
-            raise ValueError(
-                f"Entity {entity} does not have a "
-                f"complete primary key defined."
-            )
-
-        identity = (
-            values[0]
-            if len(values) == 1
-            else values
-        )
-
-        if self.update(entity, identity, data):
-            for key, value in data.items():
-                setattr(entity, key, value)
-
-            return entity
-
-        return None
-
-    def update(
-        self,
-        entity: PyonirSchema | type[PyonirSchema],
-        id: Any,
-        data: dict,
-    ) -> bool:
-        """Update entity row using table primary key.
-
-        Supports single and composite primary keys.
-        Primary-key columns cannot be updated.
-        """
-        model = (
-            entity
-            if isinstance(entity, type)
-            else type(entity)
-        )
-
-        table = self.sqla.table(model)
-
-        keys = tuple(
-            column.name
-            for column in table.primary_key
-        )
-
-        values = id if isinstance(id, tuple) else (id,)
-
-        if len(keys) != len(values):
-            raise ValueError(
-                "Invalid number of primary-key values"
-            )
-
-        if any(value is None for value in values):
-            raise ValueError(
-                "Primary-key values cannot be None"
-            )
-
-        if not data:
-            return False
-
-        unknown = set(data) - set(table.c.keys())
-
-        if unknown:
-            raise ValueError(f"Unknown columns: {unknown}")
-
-        if set(keys).intersection(data):
-            raise ValueError(
-                "Cannot update primary-key columns"
-            )
-
-        params = dict(data)
-
-        for key, value in params.items():
-            if isinstance(value, PyonirSchema):
-                foreign_keys = table.c[key].foreign_keys
-
-                if not foreign_keys:
-                    raise TypeError(
-                        f"{key} is not a foreign-key column"
-                    )
-
-                target_keys = self.sqla.primary_keys(type(value))
-
-                if len(target_keys) != 1:
-                    raise NotImplementedError(
-                        "Composite foreign keys are unsupported"
-                    )
-
-                params[key] = getattr(value, target_keys[0])
-
-        statement = (
-            sa.update(table)
-            .where(
-                *(
-                    table.c[key] == value
-                    for key, value in zip(keys, values)
-                )
-            )
-            .values(**params)
-        )
-
-        connection = self._require_connection()
-        cursor = connection.cursor()
-
-        try:
-            self._execute_statement(
-                cursor,
-                statement,
-            )
-
-            affected = cursor.rowcount
-
-            connection.commit()
-
-            return affected > 0
-
-        except Exception:
-            connection.rollback()
-            raise
-
-        finally:
-            cursor.close()

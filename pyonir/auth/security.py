@@ -6,8 +6,6 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
-# from pyonir.auth.service import PyonirAuthUser
-
 
 class AuthMethod(StrEnum):
     BASIC = "basic"
@@ -16,7 +14,7 @@ class AuthMethod(StrEnum):
     BEARER = "bearer"
     NONE = "none"
 
-class PasswordHasher(ABC):
+class PasswordHasher:
 
     @staticmethod
     def hash(password: str) -> str:
@@ -37,8 +35,7 @@ class PasswordHasher(ABC):
         except (InvalidHashError, VerifyMismatchError):
             return False
 
-
-class TokenService(ABC):
+class TokenService:
     MAX_LOCKOUT_TIME = 300
     """Time in seconds to lock the account after exceeding sign-in attempts."""
 
@@ -113,6 +110,8 @@ class Creds:
         return True
 
 class PyonirAuthSecurity:
+    """Manages authentication"""
+
     DEFAULT_SESSION_TTL = 60 * 60
     REMEMBER_ME_TTL = 24 * 60 * 60
 

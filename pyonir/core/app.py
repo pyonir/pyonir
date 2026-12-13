@@ -51,7 +51,7 @@ class Pyonir(PyonirBase):
         from ..server import PyonirASGIServer
         from ..services import (
             PyonirAuthService,
-            PyonirDatabaseService,
+            PyonirDatabaseManager,
             PyonirMediaService,
         )
         from ..templating.environment import PyonirTemplateEnvironment
@@ -78,14 +78,14 @@ class Pyonir(PyonirBase):
         self._endpoint = ''
         self.ssg_in_progress = False
 
-        self._configs: AppConfig = AppConfig.from_path(self.contents_dirpath / "configs.md", as_model=self.app_ctx)
-        self._env: EnvConfig = AppConfig.from_path(self.app_dirpath / '.env', as_model=EnvConfig)
+        self._configs: AppConfig = AppConfig(self.contents_dirpath / "configs/app.md", app_ctx=self.app_ctx)
+        self._env: EnvConfig = EnvConfig.from_file(self.app_dirpath / '.env')
         self.template_environment = PyonirTemplateEnvironment(self)
         self.server: PyonirASGIServer = PyonirASGIServer(self)
         self.plugin_manager: PyonirPluginManager = PyonirPluginManager(self)
 
         self.media_services: PyonirMediaService = PyonirMediaService(self)
-        self.data_services: PyonirDatabaseService = PyonirDatabaseService(self)
+        self.data_services: PyonirDatabaseManager = PyonirDatabaseManager(self)
         self.auth_services: PyonirAuthService = PyonirAuthService(self)
 
         self.install_renderer(self.template_environment.render_jinja, name='jinja')
@@ -241,7 +241,7 @@ class Pyonir(PyonirBase):
             sitemap_urls = []
             sitemap_path = os.path.join(self.ssg_dirpath, 'sitemap.xml')
             sitemap_template = '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{xml_urls}</urlset>'
-            query_options = QueryOptions(exclude_dirs=exclude_routes)
+            query_options = QueryOptions(exclude_dirs=exclude_routes or ())
             ssg_req = PyonirASGIRequest(self)
             self.apply_globals({"status": 200})
             wildcard = self.virtual_routes_file.data.pop('*', {})

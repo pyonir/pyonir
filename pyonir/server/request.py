@@ -16,7 +16,7 @@ from ..core.parser import PyonirFile
 from ..server.response import PyonirASGIResponse, ResponseContentType, ResponseStatus
 from ..server.websocket import PyonirWebSocketClient, PyonirWebSocketManager
 from ..types import PyonirBase
-from ..types.common import AppT
+from ..types.common import AppCoT
 from ..utils import DynamicDictObject
 from .exceptions import PyonirException
 
@@ -197,7 +197,7 @@ class PyonirUploadedFile:
         }
 
 @dataclass
-class PyonirASGIRequest(Generic[AppT]):
+class PyonirASGIRequest(Generic[AppCoT]):
     app: Pyonir
     scope: dict[str, Any] = field(default_factory=dict)
     query_params: dict = field(default_factory=dict)
@@ -251,7 +251,7 @@ class PyonirASGIRequest(Generic[AppT]):
         self.file_route = self.resolve_route_file() # file-base route
 
     @property
-    def pyonir_app(self) -> AppT:
+    def pyonir_app(self) -> AppCoT:
         """Main pyonir application"""
         return self.app
 

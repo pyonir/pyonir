@@ -10,7 +10,6 @@ from typing import (
 
 # from pyonir.types import PyonirBase
 T = TypeVar("T")
-AppT = TypeVar("AppT", bound='PyonirBase')
 AppCoT = TypeVar("AppCoT", bound='PyonirBase', covariant=True)
 
 # Routing

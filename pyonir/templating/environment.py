@@ -21,6 +21,7 @@ class PyonirTemplateEnvironment(Environment):
             PYONIR_JINJA_TEMPLATES_DIRPATH,
         )
         from ..utils import import_package_modules
+        from .jinja.component_renderer import ComponentRenderer
 
         installed_extensions = import_package_modules(PYONIR_JINJA_EXTS_DIRPATH, True)
         app_extensions = [AssetsExtension, *installed_extensions]
@@ -35,6 +36,7 @@ class PyonirTemplateEnvironment(Environment):
         app_filters = import_package_modules(app.template_filters_dirpath)
         app_filters = {**sys_filters, **app_filters}
         self.filters.update(**app_filters)
+        self.globals['component'] = ComponentRenderer(self)
         # app.server.add_static_route(app.public_assets_route, app.public_assets_dirpath, 'pyonir-public')
 
 

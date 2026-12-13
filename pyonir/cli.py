@@ -27,7 +27,7 @@ PROJECT_DIRECTORIES = (
 
 INSTALL_DIRECTORIES = {
     "plugin": "plugins",
-    "theme": "frontend/themes",
+    "theme": "frontend/@themes",
 }
 
 GITHUB_ARCHIVE_URL = (
@@ -60,9 +60,20 @@ testpaths = ["tests"]
 PROJECT_FILES = {
     "__init__.py": "",
     ".env": "",
+
+
     ".gitignore": """\
+# Pyonir artifacts
+
+/plugins
 .env
+
+# Virtual environments
+
 .venv/
+
+# Python artifacts
+
 __pycache__/
 *.py[cod]
 .pytest_cache/
@@ -70,11 +81,37 @@ dist/
 build/
 *.egg-info/
 """,
+
+
     "main.py": """\
 \"\"\"Pyonir application entry point.\"\"\"
+from pyonir import Pyonir
+
+app = Pyonir()
 
 # Configure your Pyonir application here.
+
+if __name__ == "__main__":
+    # app.generate_static_website()
+    app.run(target="main:app")
+
 """,
+
+
+    "frontend/templates/README.md": """
+Add your jinja template files here. template files are html layouts used to render html web responses.
+""",
+
+
+    "contents/pages/index.md": """\
+title: Hello Pyonir!
+
+````content
+This is a demo page for the Pyonir web framework.
+
+You can edit this page by modifying the `contents/pages/index.md` file.
+````
+    """
 }
 
 
@@ -317,7 +354,7 @@ def create_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="pyonir",
         description="Pyonir application management CLI.",
-        epilog="Run pyonir <command> --help for more information.",
+        epilog="Run: pyonir <command> --help for more information.",
     )
 
     parser.add_argument(
@@ -352,7 +389,7 @@ def create_parser() -> argparse.ArgumentParser:
     install_parser = commands.add_parser(
         "install",
         help="Install a plugin or theme.",
-        description="Install a repository from GitHub.",
+        description="Install a repository from GitHub into plugins or @themes directory path.",
     )
 
     install_parser.add_argument(

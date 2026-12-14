@@ -116,7 +116,7 @@ class PyonirASGIResponse:
 
         if self.status == ResponseStatus.NOT_FOUND:
             if is_static: return
-            route_file.data.update({"template": "40x.html", "status_code": self.status})
+            route_file.data.update({"template": "40x.html", "response_status": self.status})
 
         if self.content_type == ResponseContentType.HTML:
             self.content = route_file.render_html(self.request)

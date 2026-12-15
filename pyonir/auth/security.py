@@ -39,20 +39,17 @@ class TokenService:
     MAX_LOCKOUT_TIME = 300
     """Time in seconds to lock the account after exceeding sign-in attempts."""
 
-    def __init__(self, request: PyonirASGIRequest):
-        self.request = request
-
-    @property
-    def pyonir_app(self) -> Pyonir:
-        return self.request.pyonir_app
-
-    def issue(self,
+    @staticmethod
+    def issue(iss: str,
+              jwt_secret: str,
               payload: dict = None,
               sub: str = None,
               exp_time: int = None,
               **extra_claims) -> str:
         """Generates a signed JWT supporting standard and custom payload claims.
 
+        :param jwt_secret: private secret used to encrypt jwt
+        :param iss: Identify your application/API.
         :param payload: Dict of custom claims to include in the token payload.
         :param sub: Subject identifier (e.g., user ID, client ID, or token subject).
         :param exp_time: Expiration time in minutes (defaults to self.MAX_LOCKOUT_TIME).
@@ -60,14 +57,14 @@ class TokenService:
         """
         import datetime
         now = datetime.datetime.now(datetime.UTC)
-        exp_time = exp_time if exp_time is not None else self.MAX_LOCKOUT_TIME
+        exp_time = exp_time if exp_time is not None else TokenService.MAX_LOCKOUT_TIME
 
         # Calculate expiration timestamp
         exp_timestamp = (now + datetime.timedelta(minutes=exp_time)).timestamp()
 
         # Base standard JWT registered claims
         jwt_claims = {
-            "iss": self.pyonir_app.domain,
+            "iss": iss,
             "iat": now.timestamp(),
             "exp": exp_timestamp,
             "remember_for": exp_time,
@@ -83,15 +80,16 @@ class TokenService:
         if extra_claims:
             jwt_claims.update(extra_claims)
 
-        return _encode_jwt(jwt_claims, self.pyonir_app.salt)
+        return _encode_jwt(jwt_claims, jwt_secret)
 
-    def verify(self, jwt_token: str) -> dict[str, Any] | None:
+    @staticmethod
+    def verify(jwt_token: str, jwt_secret: str) -> dict[str, Any] | None:
         """Verify signature, expiry, issuer and audience; return claims."""
         import jwt
         try:
             return jwt.decode(
                 jwt_token,
-                self.pyonir_app.salt,
+                jwt_secret,
                 algorithms=["HS256"],
             )
         except jwt.InvalidTokenError:
@@ -114,13 +112,14 @@ class PyonirAuthSecurity:
 
     DEFAULT_SESSION_TTL = 60 * 60
     REMEMBER_ME_TTL = 24 * 60 * 60
+    _version = "1.0.0"
 
     def __init__(self, request: PyonirASGIRequest):
         self.request = request
         self.bearer_token: str | None = None
         self.basic_credentials: Creds | None = None
         self.password_service = PasswordHasher()
-        self.token_service = TokenService(request)
+        self.token_service = TokenService()
         self._session_id: str | None = None
         self._set_credentials()
 
@@ -129,9 +128,25 @@ class PyonirAuthSecurity:
         return self.request.pyonir_app
 
     @property
+    def iss(self):
+        return f"{self.pyonir_app.domain}:{self.pyonir_app.version}:{self._version}"
+
+    @property
+    def env(self):
+        return self.pyonir_app.env.pyonir_security
+
+    @property
+    def jwt_secret(self):
+        return self.env.jwt_secret
+
+    @property
+    def uuid_secret(self):
+        return self.env.user_id_secret
+
+    @property
     def session(self) -> dict:
-        session = self.request.session.get(self.pyonir_app.session_key)
-        return session or {}
+        session = self.request.session
+        return session
 
     @property
     def is_denied(self) -> bool:
@@ -147,7 +162,7 @@ class PyonirAuthSecurity:
         if self._session_id is None:
             session_key = self.pyonir_app.session_key
             _session_id = self.session.get(session_key)
-            _jwt = decode_jwt(_session_id, self.pyonir_app.salt)
+            _jwt = decode_jwt(_session_id, self.jwt_secret)
             if _jwt:
                 _session_id = _jwt.get("sub")
             else:
@@ -169,6 +184,11 @@ class PyonirAuthSecurity:
             return AuthMethod.SESSION
 
         return AuthMethod.NONE
+
+    async def check_access(self, pyonir_route: PyonirRoute):
+        """Checks security guards for access"""
+        if pyonir_route is None or pyonir_route.security is None: return True
+        return await pyonir_route.security.check(self.request)
 
     def _route_requires_auth(self) -> bool:
         config = self.request.file_route_security
@@ -193,7 +213,7 @@ class PyonirAuthSecurity:
         creds.email, creds.password = email, password
         self.basic_credentials = creds
 
-    def create_user_session(self, user: PyonirAuthUser) -> str:
+    def create_user_token(self, user: PyonirAuthUser) -> str:
         ttl = (
             self.REMEMBER_ME_TTL
             if getattr(self.request.params, "remember_me", False)
@@ -201,14 +221,18 @@ class PyonirAuthSecurity:
         )
 
         token = self.token_service.issue(
-            subject=str(user.uid),
+            iss=self.iss,
+            jwt_secret=self.jwt_secret,
+            sub=str(user.uid),
             claims={"role": user.role.name},
             ttl_seconds=ttl,
         )
 
-        # Replace the prior authentication token.
-        self.session[self.pyonir_app.session_key] = token
         return token
+
+    def start_session(self, token: str):
+        self.end_session()
+        self.session[self.pyonir_app.session_key] = token
 
     def end_session(self) -> None:
         self.session.pop(self.pyonir_app.session_key, None)

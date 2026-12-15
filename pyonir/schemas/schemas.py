@@ -177,6 +177,10 @@ class PyonirDTO(metaclass=PyonirMeta):
         return cls.__dataclass_params__.frozen if cls._is_dataclass else cls._is_frozen
 
     @classmethod
+    def file_name(cls):
+        return cls._file_name
+
+    @classmethod
     def fields(cls):
         if cls._fields is None:
             cls._fields = UnwrappedType.normalize_types(cls)

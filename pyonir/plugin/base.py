@@ -1,9 +1,9 @@
 import inspect
 from pathlib import Path
 
-from pyonir.templating.environment import PyonirTemplateEnvironment
-from pyonir.types import PyonirBase
-from pyonir.types.common import AppCoT
+from ..templating.environment import PyonirTemplateEnvironment
+from ..types import PyonirBase
+from ..types.common import AppCoT
 
 
 class PyonirPlugin(PyonirBase[AppCoT]):

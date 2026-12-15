@@ -1,7 +1,7 @@
 import secrets
 from markupsafe import Markup, escape
 
-from pyonir import PyonirException
+from .exceptions import PyonirException
 
 
 def csrf_token(request, as_html: bool = False):

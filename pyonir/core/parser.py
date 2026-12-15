@@ -491,7 +491,7 @@ class PyonirFile:
         self.apply_renderer(req.file_route_renderers)
         page = self.to_schema()
         app_ctx.apply_globals({"prevNext": self.prev_next, "page": page, "request": req})
-        html = app_ctx.template_environment.get_template(page.template).render()
+        html = app_ctx.template_environment.render(page.template)
         return html
 
     def render_json(self, data_value: any = None) -> str:
@@ -506,10 +506,10 @@ class PyonirFile:
         from ..utils import create_file
         page_request: PyonirASGIRequest = page_request
         count = 0
-        html_data = None
-        json_data = None
+        # html_data = None
+        # json_data = None
         ctx_static_path = self.app_ctx[3]
-        ctx_static_route = self.app_ctx[1]
+        # ctx_static_route = self.app_ctx[1]
         ctx_app = page_request.ctx_app
         slug = self.data.get("slug")
 

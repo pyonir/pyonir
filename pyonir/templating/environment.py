@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import os
+from functools import lru_cache
 
 from jinja2 import Environment
 
 from ..types.protocols import PyonirProtocol
+from .jinja.include_once import IncludeOnce, AssetStorage
 
 
-class PyonirTemplateEnvironment(Environment):
+class PyonirTemplateEnvironment(Environment, IncludeOnce):
 
     def __init__(self, app: PyonirProtocol):
         if not os.path.exists(app.frontend_dirpath) and app.use_themes:
@@ -24,7 +26,7 @@ class PyonirTemplateEnvironment(Environment):
         from .jinja.component_renderer import ComponentRenderer
 
         installed_extensions = import_package_modules(PYONIR_JINJA_EXTS_DIRPATH, True)
-        app_extensions = [AssetsExtension, *installed_extensions]
+        app_extensions = [AssetsExtension]
         jinja_template_paths = ChoiceLoader([
             FileSystemLoader(app.frontend_templates_dirpath),
             FileSystemLoader(PYONIR_JINJA_TEMPLATES_DIRPATH)])
@@ -37,7 +39,8 @@ class PyonirTemplateEnvironment(Environment):
         app_filters = {**sys_filters, **app_filters}
         self.filters.update(**app_filters)
         self.globals['component'] = ComponentRenderer(self)
-        # app.server.add_static_route(app.public_assets_route, app.public_assets_dirpath, 'pyonir-public')
+        self.globals['include_once'] = self.include_once
+        self.globals['render_compressed'] = self.render_compressed
 
 
     @property
@@ -77,22 +80,32 @@ class PyonirTemplateEnvironment(Environment):
         print(f"Installing filter:{name}")
         self.filters.update({name: filter})
 
+    @staticmethod
+    def _render_template(template, context):
+        storage = AssetStorage()
 
-    def render_component(self, name: str, *args, **kwargs) -> str:
-        """Render a macro from components.jinja with full Jinja context."""
-        tmpl = self.get_template("components.jinja.html")
-        macro = getattr(tmpl.module, name)
-        return macro(*args, **kwargs)
+        context = dict(context)
+        context["_asset_storage"] = storage
+        storage.context = dict(context)
 
-    def render_jinja(self, value, context: dict = None) -> str:
-        """Render jinja template fragments"""
-        if not isinstance(value, str): return value
-        if not context: context = {}
-        self._app.apply_globals(context)
-        try:
-            return self.from_string(value).render()
-        except Exception as e:
-            raise e
+        return template.render(**context)
+
+    def render(self, template_name, **context):
+        template = self.get_template(template_name)
+        return self._render_template(template, context)
+
+    def render_jinja(self, jinja_str, context=None):
+
+        template = self._compile_jinja(jinja_str)
+
+        return self._render_template(
+            template,
+            context or {},
+        )
+
+    @lru_cache(maxsize=512)
+    def _compile_jinja(self, jinja_str):
+        return self.from_string(jinja_str)
 
     def render_python_string(self, string, context=None) -> str:
         """Formats python template string"""

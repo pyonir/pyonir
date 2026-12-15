@@ -8,6 +8,7 @@ from typing import Any, BinaryIO, Generic, TypeAlias
 from starlette.datastructures import UploadFile
 
 from pyonir import Pyonir
+from .csrf import validate_csrf, csrf_token
 
 from ..auth import PyonirAuthSecurity
 from ..core.configs import EXTENSIONS, HIDDEN_ROUTE_PREFIX
@@ -213,7 +214,7 @@ class PyonirASGIRequest(Generic[AppCoT]):
     """Header parameters assigned on response from file route"""
     file_route_security: dict = field(default_factory=dict)
     """Security parameters derived from file route"""
-    ctx_app: PyonirBase | None = None
+    ctx_app: AppCoT | None = None
     """Pyonir application context based on url"""
     _security: PyonirAuthSecurity | None = None
     _headers: dict | None = None
@@ -531,7 +532,7 @@ class PyonirASGIRequest(Generic[AppCoT]):
         self.process_file_annotations(ctx_virtual_file.data)
         return ctx_virtual_file
 
-    def get_route_ctx_app(self) -> PyonirBase:
+    def get_route_ctx_app(self) -> AppCoT:
         """Sets sub application context based on the request url"""
 
         req_ctx = None
@@ -557,6 +558,9 @@ class PyonirASGIRequest(Generic[AppCoT]):
             if is_match:
                 return route
 
+    def csrf_token(self, as_html: bool = False):
+        return csrf_token(self, as_html=as_html)
+
     async def resolve_route(self):
         """Returns route method for request path"""
 
@@ -564,8 +568,10 @@ class PyonirASGIRequest(Generic[AppCoT]):
         if not is_404 and not self.allowed_request_method():
             self.route_handler_res = PyonirASGIResponse.method_not_allowed(self)
             return
+        valid_csrf = await validate_csrf(self)
+        pass_security = await self.security.check_access(self.route_handler)
 
-        if self.security.is_denied:
+        if self.security.is_denied or not pass_security:
             self.route_handler_res = PyonirASGIResponse.not_authorized(self)
             return
 

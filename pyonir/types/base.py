@@ -42,6 +42,8 @@ class EnvConfig(AppConfig):
     This class defines all required configuration fields for the application,
     including feature flags and database connection settings.
     """
+    pyonir_security: object
+
     @classmethod
     def from_file(cls, path):
         return load_env(path, as_model=cls)

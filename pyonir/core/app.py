@@ -339,6 +339,8 @@ class Pyonir(PyonirBase):
     # RUNTIME
     async def before_response(self, pyonir_request: PyonirRequest):
         """Request method executed before server calls"""
+        for active_plugin in self.plugin_manager.activated_plugins:
+            await active_plugin.before_response(pyonir_request)
 
     async def startup(self):
         """ASGI lifespan.startup execution"""

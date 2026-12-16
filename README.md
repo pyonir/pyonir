@@ -1,5 +1,6 @@
 # Pyonir
 [![Python Version](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fpyonir%2Fpyonir%2Fmain%2F.python-version&search=%5Cd%2B%5C.%5Cd%2B&label=python&logo=python&logoColor=white&color=3776AB)](https://github.com/pyonir/pyonir/blob/main/.python-version)
+[![PyPI Version](https://img.shields.io/pypi/v/pyonir)](https://pypi.org/project/pyonir/)
 [![Build](https://img.shields.io/github/actions/workflow/status/pyonir/pyonir/pypi-prod-publish.yml?branch=main&label=Build&logo=githubactions&logoColor=white)](https://github.com/pyonir/pyonir/actions/workflows/pypi-prod-publish.yml)
 [![License](https://img.shields.io/github/license/pyonir/pyonir)](https://github.com/pyonir/pyonir/blob/main/LICENSE.md)
 [![GitHub Stars](https://img.shields.io/github/stars/pyonir/pyonir?logo=github)](https://github.com/pyonir/pyonir/stargazers)

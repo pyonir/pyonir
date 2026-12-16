@@ -83,7 +83,6 @@ class PyonirASGIResponse:
         from ..core.graphiti import Graphiti
         from ..utils import to_json
 
-        if self.request.has_redirect: return
         use_graphiti_model = self.request.query_params.get(Graphiti.QUERY_KEY, "")
         route_file = self.request.file_route # file-base route
         is_router = self.request.use_handler

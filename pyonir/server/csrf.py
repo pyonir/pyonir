@@ -5,6 +5,8 @@ from .exceptions import PyonirException
 
 
 def csrf_token(request, as_html: bool = False):
+    if 'session' not in request.scope:
+        raise PyonirException("Session middleware not available for csrf_token generation.",status_code=403)
     token = request.session.get("csrf_token")
 
     if not token:
@@ -14,16 +16,40 @@ def csrf_token(request, as_html: bool = False):
         return Markup('<input type="hidden" name="_csrf" value="{}">'.format(escape(token)))
     return token
 
-async def validate_csrf(request):
-    session_token = request.session.pop("csrf_token", 0)
-    if request.method == 'GET': return True
+def validate_csrf(request) -> bool:
+    if request.method.upper() in {"GET", "HEAD", "OPTIONS"}:
+        return True
 
-    form = request.params
-    submitted_token = form.get("_csrf")
+    session = getattr(request, "session", None)
+
+    if session is None:
+        raise PyonirException(
+            "CSRF validation requires session middleware",
+            status_code=500,
+        )
+
+    session_token = session.get("csrf_token")
+    submitted_token = request.params.get("_csrf")
 
     if not session_token or not submitted_token:
-        raise PyonirException(f"CSRF validation failed.CSRF required on all forms", status_code=403)
+        raise PyonirException(
+            "CSRF validation failed",
+            status_code=403,
+        )
 
-    if not secrets.compare_digest(session_token, submitted_token):
-        raise PyonirException("Invalid CSRF token", status_code=403)
+    if not isinstance(submitted_token, str):
+        raise PyonirException(
+            "Invalid CSRF token",
+            status_code=403,
+        )
+
+    if not secrets.compare_digest(
+        session_token,
+        submitted_token,
+    ):
+        raise PyonirException(
+            "Invalid CSRF token",
+            status_code=403,
+        )
+
     return True

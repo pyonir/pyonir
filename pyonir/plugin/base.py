@@ -3,13 +3,13 @@ from pathlib import Path
 
 from ..templating.environment import PyonirTemplateEnvironment
 from ..types import PyonirBase
-from ..types.common import AppCoT
+from ..types.common import PyonirT
 
 
-class PyonirPlugin(PyonirBase[AppCoT]):
+class PyonirPlugin(PyonirBase[PyonirT]):
     """Base interface for Pyonir application services."""
 
-    def __init__(self, pyonir_app: AppCoT):
+    def __init__(self, pyonir_app: PyonirT):
         self._scope: str | None = None
         self._pyonir_app = pyonir_app
         self._is_plugin = True
@@ -21,7 +21,7 @@ class PyonirPlugin(PyonirBase[AppCoT]):
         """directly after initialization"""
 
     @property
-    def pyonir_app(self) -> AppCoT:
+    def pyonir_app(self) -> PyonirT:
         """Return the application owning this service."""
         return self._pyonir_app
 

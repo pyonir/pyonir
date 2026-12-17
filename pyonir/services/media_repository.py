@@ -17,7 +17,7 @@ from ..core.context import get_current_app
 from ..core.query import PyonirCollection
 from ..plugin import PyonirPlugin
 from ..server.request import PyonirUploadedFile
-from ..types.common import AppCoT
+from ..types.common import PyonirT
 
 MAX_BYTES = 5 * 1024 * 1024  # 5 MB limit
 
@@ -128,7 +128,7 @@ class PyonirMedia:
     _metadata: ImageMetadata | AudioMetadata | VideoMetadata | None = None
 
     @property
-    def pyonir_app(self) -> AppCoT:
+    def pyonir_app(self) -> PyonirT:
         return get_current_app()
 
     @property
@@ -224,11 +224,11 @@ class PyonirMediaUploadOptions:
     resize: tuple[int, int] | None = None
     model: Any = None
 
-class PyonirMediaService(PyonirPlugin[AppCoT]):
+class PyonirMediaService(PyonirPlugin[PyonirT]):
 
     default_media_dirname = "uploads"  # general directory name for all media types
 
-    def __init__(self, pyonir_app: AppCoT, supported_formats: dict = None):
+    def __init__(self, pyonir_app: PyonirT, supported_formats: dict = None):
         super().__init__(pyonir_app)
         # self._app = app
         self.supported_formats = supported_formats or {

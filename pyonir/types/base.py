@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, Generic, Self, TypeVar, cast
 
 from ..core.configs import EXTENSIONS, VIRTUAL_ROUTES_FILENAME
 from ..utils import set_attr, load_env
-from .common import AppCoT, AppCtx
+from .common import PyonirT, AppCtx
 
 if TYPE_CHECKING:
     from ..core.parser import PyonirFile
@@ -49,10 +49,10 @@ class EnvConfig(AppConfig):
         return load_env(path, as_model=cls)
 
 
-class PyonirBase(Generic[AppCoT]):
+class PyonirBase(Generic[PyonirT]):
     """Concrete shared implementation; structurally satisfies PyonirProtocol."""
 
-    pyonir_app: AppCoT | None = None
+    pyonir_app: PyonirT | None = None
     ssg_in_progress = False
     # template_environment: PyonirTemplateEnvironment
     _app_dirpath: Path

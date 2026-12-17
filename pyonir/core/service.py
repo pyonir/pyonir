@@ -1,16 +1,16 @@
 from typing import Generic
 
-from ..types.common import AppCoT
+from ..types.common import PyonirT
 
 
-class PyonirService(Generic[AppCoT]):
+class PyonirService(Generic[PyonirT]):
     """Base interface for Pyonir application services."""
 
-    def __init__(self, pyonir_app: AppCoT):
+    def __init__(self, pyonir_app: PyonirT):
         self._pyonir_app = pyonir_app
 
     @property
-    def pyonir_app(self) -> AppCoT:
+    def pyonir_app(self) -> PyonirT:
         """Return the application owning this service."""
         return self._pyonir_app
 

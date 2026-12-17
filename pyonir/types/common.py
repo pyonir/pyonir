@@ -6,11 +6,14 @@ from typing import (
     Any,
     TypeAlias,
     TypeVar,
+    TYPE_CHECKING,
 )
 
-# from pyonir.types import PyonirBase
+if TYPE_CHECKING:
+    from ..core.app import Pyonir
+
 T = TypeVar("T")
-AppCoT = TypeVar("AppCoT", bound='PyonirBase', covariant=True)
+PyonirT = TypeVar("PyonirT", bound="Pyonir", covariant=True)
 
 # Routing
 

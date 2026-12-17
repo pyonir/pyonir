@@ -2,7 +2,7 @@ from enum import Enum
 from typing import Any, Generic, TypeVar, cast
 
 from ..core.logging import configure_logging
-from ..types.common import AppCoT
+from ..types.common import PyonirT
 from .base import PyonirPlugin
 
 logger = configure_logging()
@@ -20,25 +20,25 @@ PluginT = TypeVar(
     bound=PyonirPlugin[Any],
 )
 
-class PyonirPluginManager(Generic[AppCoT]):
+class PyonirPluginManager(Generic[PyonirT]):
     """Manage services throughout the Pyonir lifecycle."""
 
-    def __init__(self, pyonir_app: AppCoT):
+    def __init__(self, pyonir_app: PyonirT):
         self._pyonir_app = pyonir_app
 
         self._registry: list[
-            type[PyonirPlugin[AppCoT]]
+            type[PyonirPlugin[PyonirT]]
         ] = []
 
         self._instances: dict[
-            type[PyonirPlugin[AppCoT]],
-            PyonirPlugin[AppCoT],
+            type[PyonirPlugin[PyonirT]],
+            PyonirPlugin[PyonirT],
         ] = {}
 
         self._state = PluginState.INACTIVE
 
     @property
-    def pyonir_app(self) -> AppCoT:
+    def pyonir_app(self) -> PyonirT:
         return self._pyonir_app
 
     @property
@@ -51,13 +51,13 @@ class PyonirPluginManager(Generic[AppCoT]):
 
     @property
     def registered(self) -> tuple[
-        type[PyonirPlugin[AppCoT]], ...
+        type[PyonirPlugin[PyonirT]], ...
     ]:
         """Return registered service classes."""
         return tuple(self._registry)
 
     @property
-    def instances(self) -> tuple[type[PyonirPlugin[AppCoT]], ...]:
+    def instances(self) -> tuple[type[PyonirPlugin[PyonirT]], ...]:
         """Return instantiated services."""
         return tuple(self._instances.values())
 
@@ -73,7 +73,7 @@ class PyonirPluginManager(Generic[AppCoT]):
 
     def install(
     self,
-    service: type[PyonirPlugin[AppCoT]] | PyonirPlugin[AppCoT],
+    service: type[PyonirPlugin[PyonirT]] | PyonirPlugin[PyonirT],
     ) -> None:
         """Register a service class or an existing instance."""
 
@@ -110,7 +110,7 @@ class PyonirPluginManager(Generic[AppCoT]):
 
     def uninstall(
         self,
-        service: type[PyonirPlugin[AppCoT]],
+        service: type[PyonirPlugin[PyonirT]],
     ) -> None:
         """Remove a registered service."""
 
@@ -141,7 +141,7 @@ class PyonirPluginManager(Generic[AppCoT]):
 
     def is_installed(
         self,
-        service: type[PyonirPlugin[AppCoT]],
+        service: type[PyonirPlugin[PyonirT]],
     ) -> bool:
         return service in self._registry
 

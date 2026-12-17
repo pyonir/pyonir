@@ -17,7 +17,7 @@ from ..core.parser import PyonirFile
 from ..server.response import PyonirASGIResponse, ResponseContentType, ResponseStatus
 from ..server.websocket import PyonirWebSocketClient, PyonirWebSocketManager
 from ..types import PyonirBase
-from ..types.common import AppCoT
+from ..types.common import PyonirT
 from ..utils import DynamicDictObject
 from .exceptions import PyonirException
 
@@ -198,7 +198,7 @@ class PyonirUploadedFile:
         }
 
 @dataclass
-class PyonirASGIRequest(Generic[AppCoT]):
+class PyonirASGIRequest(Generic[PyonirT]):
     app: Pyonir
     scope: dict[str, Any] = field(default_factory=dict)
     query_params: dict = field(default_factory=dict)
@@ -214,7 +214,7 @@ class PyonirASGIRequest(Generic[AppCoT]):
     """Header parameters assigned on response from file route"""
     file_route_security: dict = field(default_factory=dict)
     """Security parameters derived from file route"""
-    ctx_app: AppCoT | None = None
+    ctx_app: PyonirT | None = None
     """Pyonir application context based on url"""
     _security: PyonirAuthSecurity | None = None
     _headers: dict | None = None
@@ -252,7 +252,7 @@ class PyonirASGIRequest(Generic[AppCoT]):
         self.file_route = self.resolve_route_file() # file-base route
 
     @property
-    def pyonir_app(self) -> AppCoT:
+    def pyonir_app(self) -> PyonirT:
         """Main pyonir application"""
         return self.app
 
@@ -534,7 +534,7 @@ class PyonirASGIRequest(Generic[AppCoT]):
         self.process_file_annotations(ctx_virtual_file.data)
         return ctx_virtual_file
 
-    def get_route_ctx_app(self) -> AppCoT:
+    def get_route_ctx_app(self) -> PyonirT:
         """Sets sub application context based on the request url"""
 
         req_ctx = None

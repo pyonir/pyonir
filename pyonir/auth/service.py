@@ -4,7 +4,7 @@ from enum import StrEnum
 from typing import Generic
 
 from .models import PyonirAuthUser
-from ..types.common import AppCoT
+from ..types.common import PyonirT
 
 
 class AuthProvider(StrEnum):
@@ -14,10 +14,10 @@ class AuthProvider(StrEnum):
     GITHUB = "github"
 
 
-class PyonirAuthService(Generic[AppCoT]):
+class PyonirAuthService(Generic[PyonirT]):
     USER_MODEL: any = None
 
-    def __init__(self, app: AppCoT):
+    def __init__(self, app: PyonirT):
         PyonirAuthService.USER_MODEL = PyonirAuthUser
         self._app = app
 
@@ -84,12 +84,12 @@ class PyonirAuthService(Generic[AppCoT]):
         user_account = self.USER_MODEL.from_file(user_account_path, app_ctx=self.pyonir_app.app_ctx) if user_account_path.exists() else None
         return user_account
 
-    async def has_account(self, request: PyonirASGIRequest[AppCoT]):
+    async def has_account(self, request: PyonirASGIRequest[PyonirT]):
         creds = request.security.basic_credentials
         existing_user = self.get_by_email(creds.email, uuid_secret=request.security.uuid_secret)
         return existing_user is not None
 
-    async def create_session(self,request: PyonirASGIRequest[AppCoT]) -> bool:
+    async def create_session(self, request: PyonirASGIRequest[PyonirT]) -> bool:
         creds = request.security.basic_credentials
         has_session = request.security.session_id
         if has_session:
@@ -101,7 +101,7 @@ class PyonirAuthService(Generic[AppCoT]):
             return True
         return False
 
-    async def create_account(self, request: PyonirASGIRequest[AppCoT]) -> type[PyonirAuthUser] | None:
+    async def create_account(self, request: PyonirASGIRequest[PyonirT]) -> type[PyonirAuthUser] | None:
         """Establishes a new user account"""
         new_user = await request.pyonir_app.auth_services.create_user(request)
         created = request.pyonir_app.data_services.save_to_file_system(new_user, update=True)

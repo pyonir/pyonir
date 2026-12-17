@@ -519,7 +519,9 @@ class PyonirASGIRequest(Generic[AppCoT]):
             virtual_data=ctx_virtual_file.data,
             api_endpoint=app_ctx.api_route,
         )
-        if is_match:
+        if not is_match and target_path == '':
+            return None
+        if is_match and virt_path_params:
             self.path_params = dict_to_class(virt_path_params)
         ctx_virtual_file.is_virtual_catchall_route = (target_path == '*')
         wildcard_params = ctx_virtual_file.data.get('*', {}) if not ctx_virtual_file.is_virtual_catchall_route else {}
@@ -568,7 +570,7 @@ class PyonirASGIRequest(Generic[AppCoT]):
         if not is_404 and not self.allowed_request_method():
             self.route_handler_res = PyonirASGIResponse.method_not_allowed(self)
             return
-        valid_csrf = await validate_csrf(self)
+        valid_csrf = validate_csrf(self)
         pass_security = await self.security.check_access(self.route_handler)
 
         if self.security.is_denied or not pass_security:
@@ -600,20 +602,16 @@ class PyonirASGIRequest(Generic[AppCoT]):
         """
         if self.is_static or not self.ctx_app: return
 
-        # is_api = self.parts and self.parts[0] == self.ctx_app.API_DIRNAME
         ctx_route, ctx_paths = self.ctx_app.request_paths or ("", [])
         ctx_route = ctx_route or ""
         ctx_slug = ctx_route[1:]
         ctx_api_dirname = self.ctx_app.api_dirname
 
+        truncate_segment = self.parts and self.parts[0] in (ctx_api_dirname, ctx_slug)
         route_file = None
         virtual_route_file = self.get_virtual_route_data()
 
-        request_segments = [
-            segment
-            for segment in self.parts
-            if segment and segment not in (ctx_api_dirname, ctx_slug)
-        ]
+        request_segments = self.parts[1:] if truncate_segment else self.parts
 
         # Skip if no paths or route doesn't match
         has_private = any(

@@ -10,6 +10,7 @@ class PyonirPlugin(PyonirBase[AppCoT]):
     """Base interface for Pyonir application services."""
 
     def __init__(self, pyonir_app: AppCoT):
+        self._scope: str | None = None
         self._pyonir_app = pyonir_app
         self._is_plugin = True
         self._name = type(self).__name__
@@ -23,6 +24,19 @@ class PyonirPlugin(PyonirBase[AppCoT]):
     def pyonir_app(self) -> AppCoT:
         """Return the application owning this service."""
         return self._pyonir_app
+
+    @property
+    def scope(self):
+        """author application scoped directory name
+        i.e: self._scope = "@<plugin name>"
+        """
+        return self._scope
+
+    @property
+    def contents_dirpath(self) -> Path:
+        """Plugin scoped pages within author application"""
+        if self.scope is None: return super().contents_dirpath
+        return super().contents_dirpath / self.scope
 
     @property
     def template_environment(self) -> PyonirTemplateEnvironment:

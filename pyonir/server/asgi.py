@@ -252,6 +252,10 @@ class PyonirASGIServer:
     # ---------------------------------------------------------
     # Route registration
     # ---------------------------------------------------------
+    def add_url_for(self, named_url: str, url: str):
+        if named_url in self.route_map:
+            raise AttributeError(f"pyonir.server.add_url_for: {named_url} already exist in route map.")
+        self.route_map[named_url] = PyonirRoute(None, name=named_url, path=url)
 
     def install_routes(self):
         from .registry import ROUTES, STATIC_ROUTES

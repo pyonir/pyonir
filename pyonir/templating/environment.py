@@ -15,32 +15,40 @@ class PyonirTemplateEnvironment(Environment, IncludeOnce):
         if not os.path.exists(app.frontend_dirpath) and app.use_themes:
             raise ValueError(f"Frontend directory {app.frontend_dirpath} does not exist. Please ensure the frontend directory is set up correctly.")
         from jinja2 import ChoiceLoader, FileSystemLoader
-        from webassets.ext.jinja2 import AssetsExtension
+        # from webassets.ext.jinja2 import AssetsExtension
 
         from ..core.app import (
-            PYONIR_JINJA_EXTS_DIRPATH,
             PYONIR_JINJA_FILTERS_DIRPATH,
             PYONIR_JINJA_TEMPLATES_DIRPATH,
         )
         from ..utils import import_package_modules
         from .jinja.component_renderer import ComponentRenderer
 
-        installed_extensions = import_package_modules(PYONIR_JINJA_EXTS_DIRPATH, True)
-        app_extensions = [AssetsExtension]
+        # app_extensions = [AssetsExtension]
         jinja_template_paths = ChoiceLoader([
             FileSystemLoader(app.frontend_templates_dirpath),
             FileSystemLoader(PYONIR_JINJA_TEMPLATES_DIRPATH)])
-        super().__init__(loader=jinja_template_paths, extensions=app_extensions)
+        super().__init__(loader=jinja_template_paths)
+        # Initialize IncludeOnce's asset cache and configuration.
         self._app = app
+        IncludeOnce.__init__(
+            self,
+            cache_assets=not app.is_dev,
+            output_dir=app.public_assets_dirpath,
+            public_url=app.public_assets_route,
+        )
 
         #  Custom filters
         sys_filters = import_package_modules(PYONIR_JINJA_FILTERS_DIRPATH)
         app_filters = import_package_modules(app.template_filters_dirpath)
         app_filters = {**sys_filters, **app_filters}
         self.filters.update(**app_filters)
-        self.globals['component'] = ComponentRenderer(self)
-        self.globals['include_once'] = self.include_once
-        self.globals['render_compressed'] = self.render_compressed
+
+        self.globals.update(
+            include_once=self.include_once,
+            render_includes=self.render_includes,
+            component=ComponentRenderer(self)
+        )
 
 
     @property

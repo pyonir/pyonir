@@ -38,7 +38,8 @@ class Pyonir(PyonirBase):
     def __init__(self, app_entrypoint: str | Path | None = None,
                  name: str | None = None,
                  frontend_dirname: Path | str | None = None,
-                 configs: AppConfig | None = None):
+                 configs: AppConfig | None = None,
+                 **kwargs):
         """
         Initializes the Pyonir application context.
         :param app_entrypoint: application file initializing PyonirApp instance
@@ -86,7 +87,7 @@ class Pyonir(PyonirBase):
 
         self.media_services: PyonirMediaService = PyonirMediaService(self)
         self.data_services: PyonirDatabaseManager = PyonirDatabaseManager(self)
-        self.auth_services: PyonirAuthService = PyonirAuthService(self)
+        self.auth_services: PyonirAuthService = PyonirAuthService(self, **kwargs)
 
         self.install_renderer(self.template_environment.render_jinja, name='jinja')
         self.install_renderer(self.template_environment.render_python_string, name='pyformat')

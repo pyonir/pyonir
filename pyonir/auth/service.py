@@ -4,6 +4,7 @@ from enum import StrEnum
 from typing import Generic
 
 from .models import PyonirAuthUser
+# from .. import PyonirAuthSecurity
 from ..types.common import PyonirT
 
 
@@ -17,9 +18,11 @@ class AuthProvider(StrEnum):
 class PyonirAuthService(Generic[PyonirT]):
     USER_MODEL: any = None
 
-    def __init__(self, app: PyonirT):
+    def __init__(self, app: PyonirT, **kwargs):
         PyonirAuthService.USER_MODEL = PyonirAuthUser
         self._app = app
+        if 'user_model' in kwargs:
+            PyonirAuthService.USER_MODEL = kwargs['user_model']
 
     @property
     def pyonir_app(self) -> Pyonir:

@@ -28,30 +28,35 @@ class PermissionLevel(str):
     """Permission to perform administrative actions"""
 
 
-@dataclass
+@dataclass(slots=True, frozen=True)
 class PyonirRole:
-    """Defines the permissions for each role"""
-    name: str
-    perms: list[str]
+    """Defines the permissions for each role."""
 
-    def to_dict(self, **kwargs) -> str:
-        return self.name
+    name: str
+    perms: frozenset[str] | list[str] = frozenset()
+
+    def to_dict(self) -> dict:
+        return {
+            "name": self.name,
+            "perms": list(self.perms),
+        }
 
     @classmethod
-    def from_string(cls, role_name: str) -> PyonirRole:
+    def from_string(cls, role_name: str) -> "PyonirRole":
         """
         Create a Role instance from a string definition.
 
         Format: "RoleName:perm1,perm2,perm3"
-        - RoleName is required.
-        - Permissions are optional; defaults to [].
-
-        Example:
-            Role.from_string("Admin:read,write")
-            -> Role(name="Admin", perms=["read", "write"])
         """
-        role_name, perms = role_name.split(':')
-        return cls(name=role_name.strip(), perms=perms.strip().split(',') if perms else [])
+        name, _, permissions = role_name.partition(":")
+
+        perms = frozenset(
+            p.strip()
+            for p in permissions.split(",")
+            if p.strip()
+        )
+
+        return cls(name=name.strip(), perms=perms)
 
 
 class PyonirRoles:
@@ -110,7 +115,8 @@ class PyonirAuthUser(PyonirSchema, file_name="account.json"):
     auth_provider: AuthProvider | None = None
 
     def __post_init__(self):
-        self.set_file_path(self.account_dirpath / self._file_name)
+        if not self.file_name(): return
+        self.set_file_path(self.account_dirpath / self.file_name())
 
     @property
     def role(self) -> PyonirRole:

@@ -6,7 +6,7 @@ from collections.abc import Callable
 from collections.abc import Generator as ABCGenerator
 from collections.abc import Iterable as ABCIterable
 from collections.abc import Mapping as ABCMapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields, is_dataclass
 from datetime import datetime
 from enum import EnumType, IntEnum, StrEnum
 from functools import lru_cache
@@ -38,7 +38,10 @@ class UnwrappedType:
     default_fn: Callable | None = None
     column_name: str | None = None
     is_schema: bool = False
-    # is_graphiti: bool = False
+    is_init: bool = False
+    is_constructor_arg: bool = False
+    parameter_kind: Any = None
+    parameter_index: int | None = None
     is_scalar: bool = False
     is_generated: bool = False
     constraints: tuple = field(default_factory=tuple)
@@ -294,16 +297,15 @@ class UnwrappedType:
             tp in skip_types if skip_types else False
         )
 
-        is_cls = is_custom_class(tp)
+        is_date = tp is datetime and not is_union
+        is_cls = not is_date and is_custom_class(tp)
         is_scalar = is_scalar_type(tp)
-        # is_graphiti = isinstance(tp, Graphiti)
         is_schema = (
             issubclass(tp, PyonirSchema)
             if is_cls and not is_union
             else False
         )
 
-        is_date = tp is datetime and not is_union
 
         # --- Arguments ---
         if skip_type_args:
@@ -313,7 +315,7 @@ class UnwrappedType:
         elif hasattr(tp, "__params__"):
             args = tp.__params__
         elif is_cls:
-            args = cls.normalize_types(tp, skip_types=skip_types)
+            args = cls.setup_type_contract(tp, skip_types=skip_types)
         else:
             args = get_args(tp)
 
@@ -358,7 +360,6 @@ class UnwrappedType:
             default_fn=default_fn,
             column_name=column_name,
             is_schema=is_schema,
-            # is_graphiti=is_graphiti,
             is_scalar=is_scalar,
             constraints=constraints,
             _default_value=default_value,
@@ -421,7 +422,6 @@ class UnwrappedType:
         ):
             kind = "object"
 
-            # if not is_graphiti:
             origin.__params__ = args
 
         return cls(
@@ -432,21 +432,192 @@ class UnwrappedType:
             **common,
         )
 
+    @staticmethod
+    def normalize_constructor_args(schema, *args, **kwargs) -> tuple[tuple, dict, dict]:
+        from inspect import Parameter
+
+        from ..utils import get_attr
+
+
+        field_columns = schema.fields()
+        field_names = UnwrappedType.field_lookup(schema)
+
+        if not args and not kwargs and not field_columns:
+            return (), {}, {}
+
+        config = schema.__meta_config__
+        sig = schema.__constructor_signature__
+
+
+        _args = list()
+        _kwargs = {}
+        _extra_kwargs = {}
+
+        accepts_var_keyword = schema.__accepts_var_keyword__
+
+        nested_key = getattr(schema, "__nested_key__", None)
+        nested_target = get_attr(kwargs, nested_key) or {}
+
+        is_frozen = schema.__dataclass_params__.frozen if is_dataclass(schema) else schema.is_frozen()
+
+        coerce_mode = config.coerce or config.strict
+        enforce_type = config.strict
+
+        for field in field_columns:
+            name = field.column_name
+            param = schema.__constructor_parameters__.get(name)
+            positional_index = field.parameter_index
+            has_positional = positional_index is not None and positional_index < len(args)
+
+            value = kwargs.get(name) or (args[positional_index] if has_positional else MISSING)
+
+            # --------------------------------------------------
+            # Resolve nested values and defaults.
+            # --------------------------------------------------
+            if value is MISSING and field.is_init:
+                value = nested_target.get(name, MISSING)
+
+            if value is MISSING and field.optional:
+                value = field.default_value
+
+            if value is MISSING:
+                if enforce_type and field.is_init:
+                    raise TypeError(
+                        f"{schema.__name__}() missing required field: {name!r}"
+                    )
+                continue
+
+            # --------------------------------------------------
+            # Coerce the resolved value.
+            # --------------------------------------------------
+            if coerce_mode:
+                value = field.coerce_value(value, enforce_type=enforce_type)
+
+            # --------------------------------------------------
+            # Generated fields are assigned after construction.
+            # --------------------------------------------------
+            if field.is_generated:
+                if value is not MISSING:
+                    _extra_kwargs[name] = value
+                continue
+
+            if param is not None:
+                if param.kind in (
+                    Parameter.POSITIONAL_OR_KEYWORD,
+                    Parameter.KEYWORD_ONLY,
+                ):
+                    _kwargs[name] = value
+
+                elif param.kind == Parameter.POSITIONAL_ONLY:
+                    # A positional-only value supplied by a nested source
+                    # or default must be inserted positionally.
+                    if positional_index is not None:
+                        if positional_index < len(_args):
+                            _args[positional_index] = value
+                        elif positional_index == len(_args):
+                            _args.append(value)
+                        else:
+                            raise TypeError(
+                                f"Cannot resolve positional parameter {name!r}"
+                            )
+
+                elif param.kind == Parameter.VAR_KEYWORD:
+                    _kwargs[name] = value
+
+            elif accepts_var_keyword:
+                if field.is_constructor_arg:
+                    _extra_kwargs[name] = value
+                else:
+                    _kwargs[name] = value
+
+        # ------------------------------------------------------
+        # Preserve additional keyword attributes.
+        # ------------------------------------------------------
+        if not is_frozen:
+            _extra_kwargs.update({
+                name: value
+                for name, value in kwargs.items()
+                if name not in field_names
+                and name not in sig.parameters
+            })
+
+        # ------------------------------------------------------
+        # Validate the final constructor call.
+        # ------------------------------------------------------
+        bound = sig.bind(None, *_args, **_kwargs)
+
+        return bound.args[1:], bound.kwargs, _extra_kwargs
+
     @classmethod
-    def normalize_types(
-        cls,
-        schema: type,
-        skip_types: list | None = None
-    ) -> tuple[UnwrappedType, ...]:
-        from typing import ClassVar, get_origin
+    def setup_type_contract(cls, schema: type, skip_types: list | None = None) -> tuple[UnwrappedType, ...]:
+        import inspect
+
+        from typing import ClassVar, get_origin, get_type_hints
 
         from ..schemas import PyonirDTO, PyonirSchema
+        from ..core.app import PyonirBase
 
-        params = {}
-        skip_types = tuple(skip_types or [PyonirSchema, PyonirDTO])
         empty = inspect.Parameter.empty
+        skip_types = tuple(skip_types or (PyonirSchema, PyonirDTO, PyonirBase))
 
-        # Discover class-level fields.
+        # --------------------------------------------------
+        # 1. Resolve constructor metadata.
+        # --------------------------------------------------
+        sig = cls.constructor_signature(schema)
+        hints = get_type_hints(schema.__init__, include_extras=True)
+
+        signature_params = sig.parameters
+
+        # Keep every explicit parameter, regardless of annotation.
+        constructor_params = {
+            name: param
+            for name, param in signature_params.items()
+            if name != "self"
+            and param.kind not in (
+                inspect.Parameter.VAR_POSITIONAL,
+                inspect.Parameter.VAR_KEYWORD,
+            )
+        }
+
+        # Detect variadic constructor parameters.
+        var_positional = next(
+            (
+                param
+                for param in signature_params.values()
+                if param.kind == inspect.Parameter.VAR_POSITIONAL
+            ),
+            None,
+        )
+
+        var_keyword = next(
+            (
+                param
+                for param in signature_params.values()
+                if param.kind == inspect.Parameter.VAR_KEYWORD
+            ),
+            None,
+        )
+
+        # Positional indexes follow the actual constructor signature.
+        positional_parameters = tuple(
+            name
+            for name, param in constructor_params.items()
+            if param.kind in (
+                inspect.Parameter.POSITIONAL_ONLY,
+                inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            )
+        )
+
+        positional_indexes = {
+            name: index
+            for index, name in enumerate(positional_parameters)
+        }
+
+        # --------------------------------------------------
+        # 2. Discover class annotations across the MRO.
+        # --------------------------------------------------
+        params = {}
+
         for base in reversed(schema.__mro__):
             if base in skip_types:
                 continue
@@ -459,39 +630,70 @@ class UnwrappedType:
                     params.pop(name, None)
                     continue
 
-                params[name] = (tp, getattr(base, name, empty))
+                params[name] = (
+                    tp,
+                    getattr(base, name, empty),
+                )
+                if name not in positional_indexes:
+                    positional_indexes[name] = len(positional_indexes)
 
-        # Discover constructor-level fields.
-        sig = cls.constructor_signature(schema)
-        hints = get_type_hints(schema.__init__, include_extras=True)
-
-        for name, param in sig.parameters.items():
-            if name == "self" or name.startswith("_"):
-                continue
-
-            if param.kind in (
-                inspect.Parameter.VAR_POSITIONAL,
-                inspect.Parameter.VAR_KEYWORD
-            ):
-                continue
-
+        # --------------------------------------------------
+        # 3. Merge typed constructor-only parameters.
+        # --------------------------------------------------
+        for name, param in constructor_params.items():
             tp = hints.get(name, param.annotation)
 
+            # Constructor parameters without annotations can still
+            # describe existing schema fields, but cannot introduce
+            # new typed schema fields.
             if tp is empty:
                 continue
 
             params[name] = (tp, param.default)
 
-        # Normalize each discovered field once.
-        return tuple(
-            cls.from_type(
+        # --------------------------------------------------
+        # 4. Normalize fields and attach constructor metadata.
+        # --------------------------------------------------
+        normalized = []
+
+        for name, (tp, default) in params.items():
+            field = cls.from_type(
                 tp,
                 column_name=name,
                 default=default,
-                skip_types=skip_types
+                skip_types=skip_types,
             )
-            for name, (tp, default) in params.items()
-        )
+            param = constructor_params.get(name)
+            field.parameter_index = positional_indexes.get(name)
+            field.is_constructor_arg = param is not None
+
+            # Explicit constructor parameter.
+            if param is not None:
+                field.is_init = True
+                field.parameter_kind = param.kind
+
+            # Fields can be passed through **kwargs.
+            elif var_keyword is not None:
+                field.is_init = True
+                field.parameter_kind = inspect.Parameter.VAR_KEYWORD
+
+            # Otherwise this is a schema field, not a constructor field.
+            else:
+                field.is_init = False
+                field.parameter_kind = None
+
+            normalized.append(field)
+
+        # --------------------------------------------------
+        # 5. Store the constructor contract on the schema.
+        # --------------------------------------------------
+        schema.__constructor_signature__ = sig
+        schema.__constructor_parameters__ = constructor_params
+        schema.__positional_parameters__ = positional_parameters
+        schema.__accepts_var_positional__ = var_positional is not None
+        schema.__accepts_var_keyword__ = var_keyword is not None
+
+        return tuple(normalized)
 
 
     def has_constraint(self, constraint_type: type) -> bool:
@@ -600,8 +802,8 @@ def lookup_fk(value: str, app_ctx: AppCtx | None = None):
     from ..core.parser import LookupFileReference
     is_str = isinstance(value, str)
     is_json = value.strip().startswith(('{','[')) if is_str else False
-    if is_str and LookupFileReference.has_ref(value):
-        lfr = LookupFileReference.from_ref(value=value, app_ctx=app_ctx)
+    # if is_str and LookupFileReference.has_ref(value):
+    #     lfr = LookupFileReference.from_ref(value=value, app_ctx=app_ctx)
     if is_json:
         try:
             return json.loads(value)

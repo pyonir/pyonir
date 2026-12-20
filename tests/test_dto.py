@@ -9,8 +9,8 @@ from pyonir.schemas.schemas import PyonirDTO
 def test_schema_normalization_cache():
     with patch.object(
         UnwrappedType,
-        "normalize_types",
-        wraps=UnwrappedType.normalize_types
+        "setup_type_contract",
+        wraps=UnwrappedType.setup_type_contract
     ) as normalize:
 
         class MyUser(PyonirDTO):

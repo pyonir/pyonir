@@ -31,12 +31,12 @@ class PyonirMeta(type):
             coerce=config.coerce if coerce is None else coerce,
             strict=config.strict if strict is None else strict,
         )
-
+        # cls = dataclass(cls)
         return cls
 
     def __call__(cls, *args, **kwargs):
-
-        args, kwargs, extra_kwargs = cls.normalize_constructor_args(cls, *args, **kwargs)
+        # args, kwargs, extra_kwargs = cls.normalize_constructor_args(cls, *args, **kwargs)
+        args, kwargs, extra_kwargs = UnwrappedType.normalize_constructor_args(cls, *args, **kwargs)
 
         instance = super().__call__(*args, **kwargs)
         for name, value in extra_kwargs.items():
@@ -86,10 +86,12 @@ class PyonirMeta(type):
             name = field.column_name
             param = sig.parameters.get(name) or _default_param
             _value = kwargs.get(name, MISSING)
+            # indx = field.parameter_index
             if field.is_generated and _value is MISSING: continue
             if not field.is_generated:
                 indx+=1
                 if _value is MISSING:
+                    # _value = (args[indx] if args and indx is not None else MISSING)
                     _value = (args[indx] if args and indx<_max else MISSING)
                 if _value is MISSING:
                     _value = nested_target.get(name, MISSING)
@@ -130,16 +132,15 @@ class PyonirDTO(metaclass=PyonirMeta):
     _file_path: Path | None = None
     """absolute file path to write schema instance on disk"""
     _is_frozen: bool = False
-    _is_dataclass: bool = False
+
     def __init_subclass__(cls,*,
                           coerce: bool | None = None,
                           strict: bool | None = None,
                           frozen: bool | None = None,
                           file_name: str|None = None, **kwargs):
         super().__init_subclass__(**kwargs)
-        cls._is_frozen = frozen
-        cls._is_dataclass = is_dataclass(cls)
-        cls._file_name = file_name
+        cls._is_frozen = frozen or cls._is_frozen
+        cls._file_name = file_name or cls._file_name
         cls._fields = None
 
     def __init__(self, *args, **data):
@@ -174,7 +175,7 @@ class PyonirDTO(metaclass=PyonirMeta):
 
     @classmethod
     def is_frozen(cls):
-        return cls.__dataclass_params__.frozen if cls._is_dataclass else cls._is_frozen
+        return cls._is_frozen
 
     @classmethod
     def file_name(cls):
@@ -183,7 +184,7 @@ class PyonirDTO(metaclass=PyonirMeta):
     @classmethod
     def fields(cls):
         if cls._fields is None:
-            cls._fields = UnwrappedType.normalize_types(cls)
+            cls._fields = UnwrappedType.setup_type_contract(cls)
         return cls._fields
 
     @classmethod
@@ -248,8 +249,9 @@ class PyonirSchema(PyonirDTO):
         fk_columns = []
         indexes = []
         primary_keys = []
-
+        # slots = []
         for column in cls.table_columns():
+            # slots.append(column.column_name)
             if column.column_name == cls._lookup_key:
                 unique_keys[(column.column_name,)] = None
 
@@ -275,6 +277,7 @@ class PyonirSchema(PyonirDTO):
         cls._fk_columns = fk_columns
         cls._pk_columns = tuple(primary_keys)
         cls._pk_column = "_".join(cls._pk_columns).lower()
+        # cls.__slots__ = tuple(slots)
 
         if cls._lookup_key:
             if (cls._lookup_key,) not in cls._unique_keys:
